@@ -1,5 +1,3 @@
-//go:build windows
-
 package player
 
 import (
@@ -62,7 +60,8 @@ type QueuePage struct {
 	Total  int     `json:"total"`
 }
 
-// Player drives libmpv-2.dll (loaded at runtime, no cgo) and owns the queue.
+// Player drives libmpv (libmpv-2.dll on Windows, libmpv.so.2 on Linux),
+// loaded at runtime without cgo, and owns the queue.
 type Player struct {
 	mu      sync.Mutex
 	h       uintptr
@@ -92,10 +91,10 @@ const (
 
 func cstr(s string) *byte { b, _ := syscall.BytePtrFromString(s); return b }
 
-// New loads libmpv from dll and starts the event loop. cfg is applied right
+// New loads libmpv from dll (a path or a library name) and starts the event loop. cfg is applied right
 // away; later changes are saved to cfgPath (empty = do not save).
 func New(dll string, resolve Resolver, cfg settings.Settings, cfgPath string) (*Player, error) {
-	lib, err := syscall.LoadLibrary(dll)
+	lib, err := openLib(dll)
 	if err != nil {
 		return nil, fmt.Errorf("load %s: %w", dll, err)
 	}
@@ -414,7 +413,7 @@ func (p *Player) save() {
 	})
 }
 
-// SetVolume sets the player's own volume (0-100). The Windows volume is untouched.
+// SetVolume sets the player's own volume (0-100). The system volume is untouched.
 func (p *Player) SetVolume(level int) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()

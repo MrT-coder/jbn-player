@@ -1,9 +1,7 @@
-//go:build windows
-
 // Package ipc lets the island window (a separate process) control the player
 // that lives in the tray process. It is plain HTTP on 127.0.0.1 with a random
 // port; the port and a random bearer token go into a file only the current
-// Windows user can read. Browsers cannot reach it: they cannot send the token
+// user can read (0600). Browsers cannot reach it: they cannot send the token
 // header cross-origin and the Host header is checked.
 package ipc
 
@@ -75,6 +73,14 @@ type Hotkeys interface {
 	HotkeySet(s string) error // "" = off; fails when another app has it
 	HotkeySuspend()           // release it while the window records a new one
 	HotkeyResume()
+}
+
+// Window is what the tray process exposes so `jbn-player --toggle` (bound to a
+// desktop shortcut where global shortcuts cannot be registered, as on
+// Wayland) can open or close the window. A Controller that also implements it
+// gets POST /window/toggle.
+type Window interface {
+	ToggleWindow()
 }
 
 // Request is the JSON body of the mutating calls.
@@ -289,6 +295,16 @@ func Serve(path string, c Controller) (stop func(), err error) {
 		})
 	}
 
+	mux.HandleFunc("POST /window/toggle", func(w http.ResponseWriter, r *http.Request) {
+		win, ok := c.(Window)
+		if !ok {
+			http.Error(w, `{"error":"the window cannot be toggled"}`, http.StatusNotImplemented)
+			return
+		}
+		win.ToggleWindow()
+		w.WriteHeader(http.StatusNoContent)
+	})
+
 	auth := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if r.Host != host || subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
@@ -486,6 +502,24 @@ func (c *Client) offline(method, op string, body *Request) (offline.Status, erro
 		return offline.Status{}, err
 	}
 	return s, nil
+}
+
+// ToggleWindow opens the window, or closes it if it is open.
+func (c *Client) ToggleWindow() error {
+	req, err := http.NewRequest(http.MethodPost, c.base+"/window/toggle", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return errors.New("player is not running")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("toggle: %s", resp.Status)
+	}
+	return nil
 }
 
 // Hotkey reads the global shortcut and whether it is active.

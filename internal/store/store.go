@@ -1,7 +1,6 @@
-//go:build windows
-
-// Package store persists the configured servers in %APPDATA%\jbn-player\servers.json.
-// Passwords are DPAPI-encrypted on disk and plaintext only in memory.
+// Package store persists the configured servers in <config dir>/jbn-player/servers.json
+// (%APPDATA% on Windows, ~/.config on Linux). Passwords are encrypted on disk
+// (DPAPI on Windows, a per-user AES key on Linux) and plaintext only in memory.
 package store
 
 import (
@@ -106,7 +105,7 @@ func unseal(stored string) (string, error) {
 	}
 	plain, err := unprotect(enc)
 	if err != nil {
-		return "", fmt.Errorf("cannot decrypt (saved by another Windows user or machine?): %w", err)
+		return "", fmt.Errorf("cannot decrypt (saved by another user or machine?): %w", err)
 	}
 	return string(plain), nil
 }
