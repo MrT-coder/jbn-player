@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/signal"
 	"runtime"
 	"sync"
+	"syscall"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -63,7 +65,6 @@ var (
 	gSignalConnectData func(instance uintptr, signal string, handler, data, destroy uintptr, flags int32) uint64
 	gIdleAdd           func(fn, data uintptr) uint32
 	gTimeoutAdd        func(ms uint32, fn, data uintptr) uint32
-	gUnixSignalAdd     func(signum int32, fn, data uintptr) uint32
 	gFree              func(p *byte)
 
 	wkUCMNew             func() uintptr
@@ -167,7 +168,6 @@ func loadGTK() error {
 		{gobject, &gSignalConnectData, "g_signal_connect_data"},
 		{glib, &gIdleAdd, "g_idle_add"},
 		{glib, &gTimeoutAdd, "g_timeout_add"},
-		{glib, &gUnixSignalAdd, "g_unix_signal_add"},
 		{glib, &gFree, "g_free"},
 		{wk, &wkUCMNew, "webkit_user_content_manager_new"},
 		{wk, &wkUCMRegisterHandler, "webkit_user_content_manager_register_script_message_handler"},
@@ -344,8 +344,10 @@ func Run() error {
 
 	// Prefer X11 (XWayland under a Wayland session): only there can a window
 	// place itself next to the tray and start a move from the page. A
-	// GDK_BACKEND set by the user still wins.
-	gdkSetAllowedBackends("x11,*")
+	// GDK_BACKEND set by the user is left alone.
+	if os.Getenv("GDK_BACKEND") == "" {
+		gdkSetAllowedBackends("x11,*")
+	}
 	if !gtkInitCheck(0, 0) {
 		return errors.New("GTK could not open a display")
 	}
@@ -366,6 +368,9 @@ func Run() error {
 	bindings["closeIsland"] = func() { dispatch(p.close) }
 	bindings["startDrag"] = func() {
 		dispatch(func() {
+			if p.closed {
+				return
+			}
 			x, y := pointer()
 			gtkWindowBeginMoveDrag(p.win, 1, x, y, 0) // button 1, GDK_CURRENT_TIME
 		})
@@ -428,11 +433,15 @@ func Run() error {
 		}
 		return 0
 	}), 0, 0, 0)
-	// The tray process closes the popup with SIGTERM (island.Close).
-	gUnixSignalAdd(15, purego.NewCallback(func(_ uintptr) uintptr {
-		p.close()
-		return 0
-	}), 0)
+	// The tray process closes the popup with SIGTERM (island.Close). Go
+	// receives it (glib's own handler would replace the Go runtime's) and
+	// hands the close to the GTK thread.
+	term := make(chan os.Signal, 1)
+	signal.Notify(term, syscall.SIGTERM)
+	go func() {
+		<-term
+		dispatch(p.close)
+	}()
 
 	p.place()
 	wkViewLoadHTML(p.view, doc, 0)

@@ -66,3 +66,44 @@ func TestCorruptKeyIsAnError(t *testing.T) {
 		t.Fatal("protect with a corrupt key succeeded")
 	}
 }
+
+func TestConcurrentFirstUseAgreesOnOneKey(t *testing.T) {
+	t.Setenv("JBN_PLAYER_KEY", filepath.Join(t.TempDir(), "secret.key"))
+	const n = 16
+	keys := make(chan []byte, n)
+	errs := make(chan error, n)
+	for range n {
+		go func() {
+			k, err := loadKey(true)
+			keys <- k
+			errs <- err
+		}()
+	}
+	var first []byte
+	for range n {
+		k, err := <-keys, <-errs
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first == nil {
+			first = k
+		} else if !bytes.Equal(first, k) {
+			t.Fatal("two callers got different keys")
+		}
+	}
+}
+
+func TestEmptyKeyFileLeftByACrashIsReplaced(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "secret.key")
+	t.Setenv("JBN_PLAYER_KEY", path)
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	enc, err := protect([]byte("pw"))
+	if err != nil {
+		t.Fatalf("protect with an empty key file: %v", err)
+	}
+	if plain, err := unprotect(enc); err != nil || string(plain) != "pw" {
+		t.Fatalf("unprotect = %q, %v", plain, err)
+	}
+}

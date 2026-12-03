@@ -38,37 +38,54 @@ func loadKey(create bool) ([]byte, error) {
 		return nil, err
 	}
 	key, err := os.ReadFile(path)
-	if err == nil {
-		if len(key) != keySize {
-			return nil, fmt.Errorf("%s: corrupt key (%d bytes)", path, len(key))
-		}
+	switch {
+	case err == nil && len(key) == keySize:
 		return key, nil
-	}
-	if !errors.Is(err, os.ErrNotExist) || !create {
+	case err == nil && len(key) == 0 && create:
+		// Left by a crash in an older version: nothing was sealed with it.
+		if err := os.Remove(path); err != nil {
+			return nil, err
+		}
+	case err == nil:
+		return nil, fmt.Errorf("%s: corrupt key (%d bytes)", path, len(key))
+	case !errors.Is(err, os.ErrNotExist) || !create:
 		return nil, err
 	}
-	key = make([]byte, keySize)
+	return createKey(path)
+}
+
+// createKey writes a new random key to a temporary file and links it into
+// place: the key file appears complete or not at all, and if two processes
+// race the loser reads the winner's key.
+func createKey(path string) ([]byte, error) {
+	key := make([]byte, keySize)
 	if _, err := rand.Read(key); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	// O_EXCL: if two processes race, the loser reads the winner's key.
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, os.ErrExist) {
-		return loadKey(false)
+	f, err := os.CreateTemp(dir, ".secret-*.tmp") // 0600
+	if err != nil {
+		return nil, err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	_, err = f.Write(key)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
 	}
 	if err != nil {
 		return nil, err
 	}
-	if _, err := f.Write(key); err != nil {
-		f.Close()
-		os.Remove(path)
-		return nil, err
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(path)
+	if err := os.Link(tmp, path); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return loadKey(false)
+		}
 		return nil, err
 	}
 	return key, nil
