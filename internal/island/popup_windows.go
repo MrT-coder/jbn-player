@@ -13,12 +13,6 @@ import (
 // The island behaves like a tray popup (think G-Helper): no title bar, no
 // taskbar entry, opens next to the tray icon, closes when it loses focus.
 
-const (
-	popupW      = 400
-	popupH      = 580
-	popupMargin = 12
-)
-
 var (
 	user32 = syscall.NewLazyDLL("user32.dll")
 	dwmapi = syscall.NewLazyDLL("dwmapi.dll")
