@@ -61,6 +61,8 @@ var (
 	gdkDeviceGetPosition        func(dev, screen uintptr, x, y *int32)
 	gdkDisplayGetMonitorAtPoint func(d uintptr, x, y int32) uintptr
 	gdkMonitorGetWorkarea       func(m uintptr, r *gdkRect)
+	gdkScreenGetDefault         func() uintptr
+	gdkScreenGetResolution      func(screen uintptr) float64
 
 	gSignalConnectData func(instance uintptr, signal string, handler, data, destroy uintptr, flags int32) uint64
 	gIdleAdd           func(fn, data uintptr) uint32
@@ -77,6 +79,7 @@ var (
 	wkUCMAddStyle        func(ucm, sheet uintptr)
 	wkViewNewWithUCM     func(ucm uintptr) uintptr
 	wkViewLoadHTML       func(view uintptr, html string, baseURI uintptr)
+	wkViewSetZoomLevel   func(view uintptr, level float64)
 	wkViewEvaluateJS     func(view uintptr, script string, length int64, world, sourceURI, cancellable, cb, data uintptr)
 	wkViewRunJS          func(view uintptr, script string, cancellable, cb, data uintptr)
 	wkJSResultGetValue   func(result uintptr) uintptr
@@ -165,6 +168,8 @@ func loadGTK() error {
 		{gdk, &gdkDeviceGetPosition, "gdk_device_get_position"},
 		{gdk, &gdkDisplayGetMonitorAtPoint, "gdk_display_get_monitor_at_point"},
 		{gdk, &gdkMonitorGetWorkarea, "gdk_monitor_get_workarea"},
+		{gdk, &gdkScreenGetDefault, "gdk_screen_get_default"},
+		{gdk, &gdkScreenGetResolution, "gdk_screen_get_resolution"},
 		{gobject, &gSignalConnectData, "g_signal_connect_data"},
 		{glib, &gIdleAdd, "g_idle_add"},
 		{glib, &gTimeoutAdd, "g_timeout_add"},
@@ -179,6 +184,7 @@ func loadGTK() error {
 		{wk, &wkUCMAddStyle, "webkit_user_content_manager_add_style_sheet"},
 		{wk, &wkViewNewWithUCM, "webkit_web_view_new_with_user_content_manager"},
 		{wk, &wkViewLoadHTML, "webkit_web_view_load_html"},
+		{wk, &wkViewSetZoomLevel, "webkit_web_view_set_zoom_level"},
 		{wk, &wkJSResultGetValue, "webkit_javascript_result_get_js_value"},
 		{jsc, &jscValueToString, "jsc_value_to_string"},
 	}
@@ -248,6 +254,7 @@ func dispatch(f func()) {
 // popup is the window; only touched on the GTK thread.
 type popup struct {
 	win, view uintptr
+	w, h      int // window size in GTK units, popupW x popupH scaled
 	hadFocus  bool
 	closed    bool
 }
@@ -292,21 +299,34 @@ func (p *popup) place() {
 	}
 	var wa gdkRect
 	gdkMonitorGetWorkarea(mon, &wa)
-	x, y := placeNear(int(cx), int(cy), int(wa.X), int(wa.Y), int(wa.W), int(wa.H))
+	x, y := placeNear(int(cx), int(cy), p.w, p.h, int(wa.X), int(wa.Y), int(wa.W), int(wa.H))
 	gtkWindowMove(p.win, int32(x), int32(y))
 }
 
-// placeNear computes the popup's top-left corner for a click at (cx, cy) on a
-// work area: centered on the click horizontally, against the bottom or top
-// edge (whichever is closer to the click), always inside the work area.
-func placeNear(cx, cy, waX, waY, waW, waH int) (x, y int) {
-	x = clamp(cx-popupW/2, waX+popupMargin, waX+waW-popupW-popupMargin)
+// placeNear computes the top-left corner of a w x h popup for a click at
+// (cx, cy) on a work area: centered on the click horizontally, against the
+// bottom or top edge (whichever is closer to the click), always inside it.
+func placeNear(cx, cy, w, h, waX, waY, waW, waH int) (x, y int) {
+	x = clamp(cx-w/2, waX+popupMargin, waX+waW-w-popupMargin)
 	if cy >= waY+waH/2 {
-		y = waY + waH - popupH - popupMargin
+		y = waY + waH - h - popupMargin
 	} else {
 		y = waY + popupMargin
 	}
-	return x, clamp(y, waY, waY+waH-popupH)
+	return x, clamp(y, waY, waY+waH-h)
+}
+
+// scaleFor turns the screen resolution GDK reports (Xft.dpi; -1 when unset)
+// into the factor the popup is drawn at. Under X11, XWayland included, GTK 3
+// leaves scaling to the application: KDE at 125% sets Xft.dpi to 120 and
+// expects the window and its contents 1.25 times larger. WebView2 does this
+// on its own on Windows. Under native Wayland GTK scales the window itself
+// and the resolution stays at 96, so the factor is 1.
+func scaleFor(dpi float64) float64 {
+	if dpi <= 96 {
+		return 1
+	}
+	return min(dpi/96, 3)
 }
 
 func clamp(v, lo, hi int) int {
@@ -352,9 +372,11 @@ func Run() error {
 		return errors.New("GTK could not open a display")
 	}
 
-	p := &popup{win: gtkWindowNew(0)} // GTK_WINDOW_TOPLEVEL
+	scale := scaleFor(gdkScreenGetResolution(gdkScreenGetDefault()))
+	p := &popup{win: gtkWindowNew(0), w: int(popupW * scale), h: int(popupH * scale)} // GTK_WINDOW_TOPLEVEL
 	gtkWindowSetTitle(p.win, "jbn-player")
-	gtkWindowSetDefaultSize(p.win, popupW, popupH)
+	gtkWindowSetDefaultSize(p.win, int32(p.w), int32(p.h))
+	log.Printf("popup %dx%d (scale %.2f)", p.w, p.h, scale)
 	gtkWindowSetDecorated(p.win, false)
 	// A fixed-size utility window: tiling window managers (KWin tiling
 	// scripts, i3, sway...) float it instead of tiling it like an app.
@@ -405,6 +427,7 @@ func Run() error {
 	}), 0, 0, 0)
 
 	p.view = wkViewNewWithUCM(ucm)
+	wkViewSetZoomLevel(p.view, scale) // the page fills the scaled window at the size it was designed for
 	gtkContainerAdd(p.win, p.view)
 	// No "Reload / Inspect" menu on right click.
 	gSignalConnectData(p.view, "context-menu", purego.NewCallback(func(_, _, _, _, _ uintptr) uintptr { return 1 }), 0, 0, 0)
