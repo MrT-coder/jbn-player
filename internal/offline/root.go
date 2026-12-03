@@ -28,11 +28,11 @@ func rootConfigPath() string {
 
 // DefaultRoot is where songs go until the user picks another folder.
 func DefaultRoot() string {
-	cache, err := os.UserCacheDir()
+	dir, err := dataDir()
 	if err != nil {
-		cache = os.TempDir()
+		dir = os.TempDir()
 	}
-	return filepath.Join(cache, "jbn-player", "offline")
+	return filepath.Join(dir, "jbn-player", "offline")
 }
 
 // LoadRoot returns the folder in use: the custom one if set, else the default.

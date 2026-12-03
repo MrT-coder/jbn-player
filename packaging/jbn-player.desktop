@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=jbn-player
+GenericName=Music Player
+Comment=Light tray music player for your Navidrome (Subsonic) server
+Exec=jbn-player
+Icon=multimedia-audio-player
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=music;navidrome;subsonic;
+StartupNotify=false
