@@ -29,6 +29,12 @@ func init() {
 	runtime.LockOSThread()
 }
 
+// gList is GList.
+type gList struct {
+	data       uintptr
+	next, prev *gList
+}
+
 // gdkRect is GdkRectangle.
 type gdkRect struct{ X, Y, W, H int32 }
 
@@ -52,6 +58,9 @@ var (
 	gtkContainerAdd             func(container, child uintptr)
 	gtkWidgetShowAll            func(w uintptr)
 	gtkWidgetDestroy            func(w uintptr)
+	gtkWidgetGetMapped          func(w uintptr) bool
+	gtkWindowListToplevels      func() *gList
+	gtkGrabGetCurrent           func() uintptr
 	gtkMain                     func()
 	gtkMainQuit                 func()
 
@@ -68,6 +77,7 @@ var (
 	gIdleAdd           func(fn, data uintptr) uint32
 	gTimeoutAdd        func(ms uint32, fn, data uintptr) uint32
 	gFree              func(p *byte)
+	gListFree          func(l *gList)
 
 	wkUCMNew             func() uintptr
 	wkUCMRegisterHandler func(ucm uintptr, name string) bool
@@ -160,6 +170,9 @@ func loadGTK() error {
 		{gtk, &gtkContainerAdd, "gtk_container_add"},
 		{gtk, &gtkWidgetShowAll, "gtk_widget_show_all"},
 		{gtk, &gtkWidgetDestroy, "gtk_widget_destroy"},
+		{gtk, &gtkWidgetGetMapped, "gtk_widget_get_mapped"},
+		{gtk, &gtkWindowListToplevels, "gtk_window_list_toplevels"},
+		{gtk, &gtkGrabGetCurrent, "gtk_grab_get_current"},
 		{gtk, &gtkMain, "gtk_main"},
 		{gtk, &gtkMainQuit, "gtk_main_quit"},
 		{gdk, &gdkDisplayGetDefault, "gdk_display_get_default"},
@@ -174,6 +187,7 @@ func loadGTK() error {
 		{glib, &gIdleAdd, "g_idle_add"},
 		{glib, &gTimeoutAdd, "g_timeout_add"},
 		{glib, &gFree, "g_free"},
+		{glib, &gListFree, "g_list_free"},
 		{wk, &wkUCMNew, "webkit_user_content_manager_new"},
 		{wk, &wkUCMRegisterHandler, "webkit_user_content_manager_register_script_message_handler"},
 		{wk, &wkUCMAddScript, "webkit_user_content_manager_add_script"},
@@ -256,7 +270,6 @@ type popup struct {
 	win, view uintptr
 	w, h      int // window size in GTK units, popupW x popupH scaled
 	hadFocus  bool
-	menuOpen  bool // a <select> list is showing (its own GTK window)
 	closed    bool
 }
 
@@ -265,6 +278,22 @@ func (p *popup) close() {
 		p.closed = true
 		gtkWidgetDestroy(p.win) // "destroy" quits the main loop
 	}
+}
+
+// menuShowing reports whether another window of this process is on screen,
+// or holds a grab: the list of an open <select>.
+func (p *popup) menuShowing() bool {
+	if gtkGrabGetCurrent() != 0 {
+		return true
+	}
+	list := gtkWindowListToplevels()
+	defer gListFree(list)
+	for n := list; n != nil; n = n.next {
+		if n.data != p.win && gtkWidgetGetMapped(n.data) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *popup) eval(script string) {
@@ -439,26 +468,21 @@ func Run() error {
 		return 0
 	}), 0, 0, 0)
 	// Close when another window takes the focus, like a tray popup. It never
-	// fires before the popup had the focus once, nor while a <select> list is
-	// open: WebKitGTK shows it as a separate GTK menu that takes the focus.
-	// When the list closes the focus is checked again, so a click outside
-	// that dismissed it still closes the popup.
-	focusCheck := purego.NewCallback(func(_ uintptr) uintptr {
-		if !p.closed && !p.menuOpen && !gtkWindowIsActive(p.win) {
+	// fires before the popup had the focus once. A <select> list is a window
+	// of its own (WebKitGTK shows it as a GTK menu) and takes the focus: while
+	// one is showing, look again a moment later instead of closing, so a click
+	// outside that dismisses the list still closes the popup afterwards.
+	var focusCheck uintptr
+	focusCheck = purego.NewCallback(func(_ uintptr) uintptr {
+		switch {
+		case p.closed || gtkWindowIsActive(p.win):
+		case p.menuShowing():
+			gTimeoutAdd(250, focusCheck, 0)
+		default:
 			p.close()
 		}
 		return 0
 	})
-	menuClosed := purego.NewCallback(func(_, _ uintptr) uintptr {
-		p.menuOpen = false
-		gTimeoutAdd(250, focusCheck, 0)
-		return 0
-	})
-	gSignalConnectData(p.view, "show-option-menu", purego.NewCallback(func(_, menu, _, _, _ uintptr) uintptr {
-		p.menuOpen = true
-		gSignalConnectData(menu, "close", menuClosed, 0, 0, 0)
-		return 0 // FALSE: WebKit shows its default list
-	}), 0, 0, 0)
 	gSignalConnectData(p.win, "focus-in-event", purego.NewCallback(func(_, _, _ uintptr) uintptr {
 		p.hadFocus = true
 		return 0
