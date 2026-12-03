@@ -182,6 +182,9 @@ func Save(path string, c Combo) error {
 // Status is what the window shows.
 type Status struct {
 	Hotkey  string `json:"hotkey"`  // "" = off
-	Active  bool   `json:"active"`  // registered with Windows right now
+	Active  bool   `json:"active"`  // registered with the system right now
 	Default string `json:"default"` // Default, for the "reset" button
+	// Unsupported: this platform cannot register global shortcuts (Linux);
+	// a desktop shortcut can run `jbn-player --toggle` instead.
+	Unsupported bool `json:"unsupported,omitempty"`
 }

@@ -1,6 +1,6 @@
 # jbn-player
 
-A very light Windows music player that lives in the system tray and plays from
+A very light music player for Windows and Linux that lives in the system tray and plays from
 your own [Navidrome](https://www.navidrome.org/) server (Subsonic API).
 
 Think of it as a desktop companion for people who already stream their library
@@ -18,7 +18,7 @@ or a browser tab you have to keep open. jbn-player takes a different approach:
   and a menu. No UI toolkit is loaded while it is idle, and CPU stays near 0%
   while a song plays.
 - **A small popup instead of a full app.** Left-click the tray icon and a compact
-  window opens in the bottom-right corner. When you close it, the window process
+  window opens next to the tray. When you close it, the window process
   exits and its memory is released.
 - **Works when the server is off.** Mark songs, albums or playlists as offline
   and they play from local files. If a local copy exists it is used; otherwise
@@ -50,17 +50,21 @@ or a browser tab you have to keep open. jbn-player takes a different approach:
 - A global keyboard shortcut (Ctrl+Alt+J by default) opens and closes the
   popup from anywhere, even inside a game; change it or turn it off in
   Settings > Shortcut, which refuses a combination another application already
-  registered
+  registered (Windows). On Linux, bind `jbn-player --toggle` to a shortcut in
+  your desktop settings instead
 - Volume, output device selection and equalizer
 - Accent color and background tone
 - Multiple formats and gapless playback (through libmpv)
-- Passwords and the songkey token are stored encrypted with Windows DPAPI
+- Passwords and the songkey token are stored encrypted (Windows DPAPI; on
+  Linux AES-GCM with a key only your user can read)
 
 ## Install
 
-Requires Windows 11 (64-bit) and a Navidrome server you can reach by URL.
+You need a Navidrome server you can reach by URL.
 
-Open PowerShell and run:
+### Windows
+
+Requires Windows 11 (64-bit). Open PowerShell and run:
 
 ```powershell
 irm https://raw.githubusercontent.com/MrT-coder/jbn-player/main/install.ps1 | iex
@@ -74,47 +78,117 @@ Prefer to read before you run? The script is [`install.ps1`](install.ps1). You c
 also download `jbn-player-windows-x64.zip` from the Releases page and put
 `libmpv-2.dll` next to `jbn-player.exe` yourself.
 
+### Linux
+
+Requires a 64-bit desktop with a system tray (KDE Plasma, or GNOME with the
+AppIndicator extension, and most others), plus two packages from your
+distribution: libmpv (audio) and WebKitGTK 4.1 (the popup).
+
+```sh
+# Arch / CachyOS / Manjaro
+sudo pacman -S --needed mpv webkit2gtk-4.1
+# Debian / Ubuntu
+sudo apt install libmpv2 libwebkit2gtk-4.1-0
+# Fedora
+sudo dnf install mpv-libs webkit2gtk4.1
+```
+
+Then run:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/MrT-coder/jbn-player/main/install.sh | sh
+```
+
+It installs `~/.local/bin/jbn-player` and a menu entry (no root needed) and
+starts the player. Run it again to update. The script is
+[`install.sh`](install.sh); you can also unpack `jbn-player-linux-x64.tar.gz`
+from the Releases page by hand. To start it with your session, copy
+`~/.local/share/applications/jbn-player.desktop` into `~/.config/autostart/`.
+
+Manual install from the Releases page:
+
+```sh
+tar -xzf jbn-player-linux-x64.tar.gz
+install -Dm755 jbn-player ~/.local/bin/jbn-player
+mkdir -p ~/.local/share/applications
+sed "s|^Exec=jbn-player|Exec=$HOME/.local/bin/jbn-player|" jbn-player.desktop \
+  > ~/.local/share/applications/jbn-player.desktop
+~/.local/bin/jbn-player &
+```
+
+To uninstall, quit it from the tray menu and delete `~/.local/bin/jbn-player`
+and `~/.local/share/applications/jbn-player.desktop` (your settings are in
+`~/.config/jbn-player`, offline songs in `~/.local/share/jbn-player`).
+
+**Keyboard shortcut on Linux.** Apps cannot register global shortcuts on
+Wayland, so add one in your desktop settings that runs:
+
+```sh
+/home/<your user>/.local/bin/jbn-player --toggle
+```
+
+Use the full path (shortcut settings do not expand `~`; `echo ~/.local/bin`
+prints yours). It opens the popup, or closes it if it is open (the player must
+be running).
+
+- KDE Plasma: System Settings > Keyboard > Shortcuts > Add New > Command or
+  Script, paste the command, then assign the keys (for example Ctrl+Alt+J).
+- GNOME: Settings > Keyboard > View and Customize Shortcuts > Custom
+  Shortcuts > +.
+
+Other Linux notes:
+
+- The popup runs through XWayland when it is available, so it can open next to
+  the tray. Set `GDK_BACKEND=wayland` to run it as a native Wayland window (the
+  compositor then decides where it opens).
+
 ## Use
 
 1. Start jbn-player and look for the tray icon.
-2. Left-click the icon, or press Ctrl+Alt+J, to open the popup (right-click for
-   the menu: play/pause, next, previous, open, quit).
+2. Left-click the icon, or press Ctrl+Alt+J (on Linux, the shortcut you set
+   up above), to open the popup (right-click for the menu: play/pause, next,
+   previous, open, quit).
 3. First run opens the server setup: enter your Navidrome URL, user and password.
 4. Run a library sync, then browse or search and play.
 5. For offline use, use the download action on a song, album or playlist, or the
    "Download all" / "Select" buttons in the Songs tab.
 
-Settings live in `%APPDATA%\jbn-player`. Offline songs are stored in
-`%LOCALAPPDATA%\jbn-player\offline\<server id>` unless you choose another folder
-in Settings > Offline.
+Settings live in `%APPDATA%\jbn-player` (Linux: `~/.config/jbn-player`).
+Offline songs are stored in `%LOCALAPPDATA%\jbn-player\offline\<server id>`
+(Linux: `~/.local/share/jbn-player/offline/<server id>`) unless you choose another
+folder in Settings > Offline.
 
 ## Privacy and safety
 
 - It only talks to the server you configure. No telemetry, no accounts, no
   third-party services.
-- Server passwords are encrypted with DPAPI, so they are tied to your Windows
-  user. They are never stored in the repo.
+- Server passwords are encrypted: with DPAPI on Windows, tied to your Windows
+  user; on Linux with AES-GCM under a random key in
+  `~/.config/jbn-player/secret.key` that only your user can read. Copying
+  `servers.json` alone does not reveal them. They are never stored in the repo.
 - The popup and the tray process talk over a loopback-only HTTP endpoint that
-  requires a random token readable only by your Windows user.
+  requires a random token readable only by your user.
 - Offline downloads are read-only: the player never modifies or deletes anything
   on the server.
 
 ## How it works
 
-- **Go, no cgo.** One static executable.
-- **Audio:** `libmpv-2.dll`, loaded at runtime with
-  [purego](https://github.com/ebitengine/purego).
-- **Tray:** [energye/systray](https://github.com/energye/systray).
-- **Popup UI:** WebView2 ([go-webview2](https://github.com/jchv/go-webview2)) with
-  Preact + htm vendored (no build step), running as a short-lived process
-  (`jbn-player.exe --island`).
+- **Go, no cgo.** One executable per platform.
+- **Audio:** libmpv (`libmpv-2.dll` on Windows, the system `libmpv.so.2` on
+  Linux), loaded at runtime with [purego](https://github.com/ebitengine/purego).
+- **Tray:** [energye/systray](https://github.com/energye/systray)
+  (StatusNotifierItem on Linux).
+- **Popup UI:** Preact + htm vendored (no build step) in a web view running as a
+  short-lived process (`jbn-player --island`): WebView2
+  ([go-webview2](https://github.com/jchv/go-webview2)) on Windows, WebKitGTK
+  (loaded at runtime with purego) on Linux.
 
 Rough numbers from early measurements (10 s samples, noisy): libmpv playing is
 about 45 MB RAM and 0.2-0.3% CPU.
 
 ```
 cmd/jbn-player        entry point, wiring
-internal/store        saved servers (DPAPI-encrypted passwords)
+internal/store        saved servers (encrypted passwords)
 internal/subsonic     Subsonic API client (token auth)
 internal/settings     volume, output device, equalizer, appearance
 internal/library      local copy of songs + playlists (sync), search
@@ -123,13 +197,16 @@ internal/offline      offline copies
 internal/ipc          loopback HTTP + token between the popup and the player
 internal/tray         tray icon and menu
 internal/hotkey       global shortcut that toggles the popup (RegisterHotKey)
-internal/island       popup window (WebView2) and its UI
+internal/island       popup window (WebView2 / WebKitGTK) and its UI
+packaging/            Linux desktop entry
 spikes/               throwaway measurements; own modules
 ```
 
 ## Build from source
 
-Requires Go and the WebView2 runtime (included in Windows 11).
+Requires Go. Both platforms build from either one (`CGO_ENABLED=0`).
+
+Windows (needs the WebView2 runtime, included in Windows 11):
 
 1. Put `libmpv-2.dll` in `bin/` (from the
    [shinchiro mpv-winbuild](https://github.com/shinchiro/mpv-winbuild-cmake/releases)
@@ -137,12 +214,18 @@ Requires Go and the WebView2 runtime (included in Windows 11).
 2. Run `./build.ps1` (runs the tests, then builds `bin/jbn-player.exe`).
 3. Optional: `./package.ps1` builds the release zip in `dist/`.
 
+Linux (needs the libmpv and WebKitGTK packages listed in Install):
+
+1. Run `./build.sh` (runs the tests, then builds `bin/jbn-player`).
+2. Optional: `./package.sh` builds both release assets (Linux tarball and
+   Windows zip) in `dist/`.
+
 Instead of the UI setup you can copy `env.example` to `.env` (next to the exe);
 it is imported once as the first server. Never commit `.env`.
 
 ## Not planned for now
 
-Linux, macOS and mobile; downloading new music into the server; remote access
+macOS and mobile; downloading new music into the server; remote access
 (the server just needs to be reachable by URL).
 
 ## Licenses

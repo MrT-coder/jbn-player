@@ -1,5 +1,3 @@
-//go:build windows
-
 package main
 
 import (
@@ -21,7 +19,11 @@ type controller struct {
 	*player.Player
 	*hotkeyCtl
 	off *offlineCtl
+	isl *islandCtl
 }
+
+// ToggleWindow serves `jbn-player --toggle`.
+func (c controller) ToggleWindow() { c.isl.toggle() }
 
 func (c controller) OfflineStatus() offline.Status {
 	s := c.off.mgr.Status()

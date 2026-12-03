@@ -1,5 +1,3 @@
-//go:build windows
-
 // Command jbn-player is a very light tray music player for a Subsonic server.
 package main
 
@@ -24,7 +22,8 @@ import (
 )
 
 func main() {
-	// A windowsgui process has no console: send logs to a file instead.
+	// A windowsgui process has no console, and a tray app started from the
+	// desktop has no terminal: send logs to a file instead.
 	if cache, err := os.UserCacheDir(); err == nil {
 		_ = os.MkdirAll(filepath.Join(cache, "jbn-player"), 0o755)
 		if f, err := os.OpenFile(filepath.Join(cache, "jbn-player", "jbn-player.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
@@ -36,6 +35,15 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "--island" {
 		if err := island.Run(); err != nil {
 			log.Fatal(err)
+		}
+		return
+	}
+
+	// Bound to a desktop shortcut: open or close the running player's window.
+	if len(os.Args) > 1 && os.Args[1] == "--toggle" {
+		if err := toggleRunning(); err != nil {
+			fmt.Fprintln(os.Stderr, "jbn-player:", err)
+			os.Exit(1)
 		}
 		return
 	}
@@ -84,7 +92,7 @@ func main() {
 		log.Println("settings:", err) // the defaults are used
 	}
 
-	p, err := player.New(filepath.Join(dir, "libmpv-2.dll"), func(t player.Track) string {
+	p, err := player.New(libmpvPath(dir), func(t player.Track) string {
 		if path, ok := off.path(t.ID); ok {
 			return path // the downloaded copy plays without the server
 		}
@@ -118,7 +126,7 @@ func main() {
 
 	// Let the island window (another process) control this player.
 	if ipcPath, err := ipc.DefaultPath(); err == nil {
-		if stopIPC, err := ipc.Serve(ipcPath, controller{Player: p, hotkeyCtl: hk, off: off}); err == nil {
+		if stopIPC, err := ipc.Serve(ipcPath, controller{Player: p, hotkeyCtl: hk, off: off, isl: isl}); err == nil {
 			defer stopIPC()
 		} else {
 			log.Println("ipc:", err)
@@ -171,6 +179,19 @@ func main() {
 		Click:  isl.toggle,
 		Accent: accent(),
 	}, isl.kill)
+}
+
+// toggleRunning asks the running tray process to open or close its window.
+func toggleRunning() error {
+	path, err := ipc.DefaultPath()
+	if err != nil {
+		return err
+	}
+	cl, err := ipc.Dial(path)
+	if err != nil {
+		return fmt.Errorf("player is not running: %w", err)
+	}
+	return cl.ToggleWindow()
 }
 
 // importLegacyEnv turns the old .env file into the first saved server (once,

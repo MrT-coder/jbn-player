@@ -860,6 +860,11 @@ function ShortcutSettings({ toast }) {
   useEffect(() => { window.getHotkey().then(setSt); }, []);
   useEffect(() => { if (rec && btn.current) btn.current.focus(); }, [rec]);
   if (!st) return html`<div class="card" style="margin-bottom:16px"><div class="sub">Loading shortcut…</div></div>`;
+  if (st.unsupported) return html`<div class="card" style="margin-bottom:16px">
+    <h2 style="margin-top:0">Shortcut</h2>
+    <div class="sub" style="white-space:normal">This system does not let apps register global shortcuts. Add one in your desktop settings (KDE: System Settings › Shortcuts › Add New › Command) that runs:</div>
+    <div class="row" style="margin-top:8px"><span class="kbd grow">jbn-player --toggle</span></div>
+  </div>`;
 
   const start = async () => { setHint(''); setRec(true); await window.hotkeyDo('suspend', ''); };
   const stop = async () => { setRec(false); setHint(''); setSt(await window.hotkeyDo('resume', '')); };
