@@ -105,11 +105,39 @@ starts the player. Run it again to update. The script is
 from the Releases page by hand. To start it with your session, copy
 `~/.local/share/applications/jbn-player.desktop` into `~/.config/autostart/`.
 
-Linux notes:
+Manual install from the Releases page:
 
-- Global shortcuts cannot be registered by apps on Wayland. Add one in your
-  desktop settings that runs `jbn-player --toggle` (KDE: System Settings >
-  Shortcuts > Add New > Command).
+```sh
+tar -xzf jbn-player-linux-x64.tar.gz
+install -Dm755 jbn-player ~/.local/bin/jbn-player
+mkdir -p ~/.local/share/applications
+sed "s|^Exec=jbn-player|Exec=$HOME/.local/bin/jbn-player|" jbn-player.desktop \
+  > ~/.local/share/applications/jbn-player.desktop
+~/.local/bin/jbn-player &
+```
+
+To uninstall, quit it from the tray menu and delete `~/.local/bin/jbn-player`
+and `~/.local/share/applications/jbn-player.desktop` (your settings are in
+`~/.config/jbn-player`, offline songs in `~/.local/share/jbn-player`).
+
+**Keyboard shortcut on Linux.** Apps cannot register global shortcuts on
+Wayland, so add one in your desktop settings that runs:
+
+```sh
+/home/<your user>/.local/bin/jbn-player --toggle
+```
+
+Use the full path (shortcut settings do not expand `~`; `echo ~/.local/bin`
+prints yours). It opens the popup, or closes it if it is open (the player must
+be running).
+
+- KDE Plasma: System Settings > Keyboard > Shortcuts > Add New > Command or
+  Script, paste the command, then assign the keys (for example Ctrl+Alt+J).
+- GNOME: Settings > Keyboard > View and Customize Shortcuts > Custom
+  Shortcuts > +.
+
+Other Linux notes:
+
 - The popup runs through XWayland when it is available, so it can open next to
   the tray. Set `GDK_BACKEND=wayland` to run it as a native Wayland window (the
   compositor then decides where it opens).
@@ -117,8 +145,9 @@ Linux notes:
 ## Use
 
 1. Start jbn-player and look for the tray icon.
-2. Left-click the icon, or press Ctrl+Alt+J, to open the popup (right-click for
-   the menu: play/pause, next, previous, open, quit).
+2. Left-click the icon, or press Ctrl+Alt+J (on Linux, the shortcut you set
+   up above), to open the popup (right-click for the menu: play/pause, next,
+   previous, open, quit).
 3. First run opens the server setup: enter your Navidrome URL, user and password.
 4. Run a library sync, then browse or search and play.
 5. For offline use, use the download action on a song, album or playlist, or the
