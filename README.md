@@ -155,6 +155,16 @@ Other Linux notes:
   the tray. Set `GDK_BACKEND=wayland` to run it as a native Wayland window (the
   compositor then decides where it opens).
 
+### Update
+
+When a new release is out, the popup shows a notice with an **Update** button
+(Settings > About also shows your version and a **Check now** button). Update
+runs the same install command shown above in the background: jbn-player closes
+and starts again on the new version a few seconds later. If you installed it by
+hand somewhere else, the notice asks you to run the install command instead.
+Versions before v0.7.0 do not have this yet: update them once with the install
+command.
+
 ## Use
 
 1. Start jbn-player and look for the tray icon.
@@ -173,8 +183,11 @@ folder in Settings > Offline.
 
 ## Privacy and safety
 
-- It only talks to the server you configure. No telemetry, no accounts, no
-  third-party services.
+- It talks to the server you configure and, to look for updates, to GitHub:
+  at most once a day, only while the popup is open, it reads the latest release
+  of this repository (no data about you or your library is sent). No telemetry,
+  no accounts. A development build (`./build.sh` without a version) never
+  checks.
 - Server passwords are encrypted: with DPAPI on Windows, tied to your Windows
   user; on Linux with AES-GCM under a random key in
   `~/.config/jbn-player/secret.key` that only your user can read. Copying
@@ -225,13 +238,14 @@ Windows (needs the WebView2 runtime, included in Windows 11):
    [shinchiro mpv-winbuild](https://github.com/shinchiro/mpv-winbuild-cmake/releases)
    `mpv-dev-x86_64` archive).
 2. Run `./build.ps1` (runs the tests, then builds `bin/jbn-player.exe`).
-3. Optional: `./package.ps1` builds the release zip in `dist/`.
+3. Optional: `./package.ps1 v1.2.3` builds the release zip in `dist/` with
+   that version built in (the popup compares it with the latest release).
 
 Linux (needs the libmpv and WebKitGTK packages listed in Install):
 
 1. Run `./build.sh` (runs the tests, then builds `bin/jbn-player`).
-2. Optional: `./package.sh` builds both release assets (Linux tarball and
-   Windows zip) in `dist/`.
+2. Optional: `./package.sh v1.2.3` builds both release assets (Linux tarball
+   and Windows zip) in `dist/` with that version built in.
 
 Instead of the UI setup you can copy `env.example` to `.env` (next to the exe);
 it is imported once as the first server. Never commit `.env`.
