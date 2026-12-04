@@ -50,8 +50,8 @@ or a browser tab you have to keep open. jbn-player takes a different approach:
 - A global keyboard shortcut (Ctrl+Alt+J by default) opens and closes the
   popup from anywhere, even inside a game; change it or turn it off in
   Settings > Shortcut, which refuses a combination another application already
-  registered (Windows). On Linux, bind `jbn-player --toggle` to a shortcut in
-  your desktop settings instead
+  registered (Windows). On Linux the desktop asks you once and then owns the
+  keys (see "Keyboard shortcut on Linux" below)
 - Volume, output device selection and equalizer
 - Accent color and background tone
 - Multiple formats and gapless playback (through libmpv)
@@ -120,8 +120,21 @@ To uninstall, quit it from the tray menu and delete `~/.local/bin/jbn-player`
 and `~/.local/share/applications/jbn-player.desktop` (your settings are in
 `~/.config/jbn-player`, offline songs in `~/.local/share/jbn-player`).
 
-**Keyboard shortcut on Linux.** Apps cannot register global shortcuts on
-Wayland, so add one in your desktop settings that runs:
+**Keyboard shortcut on Linux.** jbn-player asks the desktop for its shortcut
+through the XDG GlobalShortcuts portal. Tested on KDE Plasma 6 (Wayland);
+desktops whose portal offers GlobalShortcuts (GNOME 48+, Hyprland) should work
+the same way.
+
+- The first time the player starts, the desktop asks you to confirm the
+  shortcut (Ctrl+Alt+J is proposed). From then on the desktop owns the keys:
+  Settings > Shortcut in the popup shows them, and Change opens the desktop's
+  own dialog. On KDE you can also use System Settings > Keyboard > Shortcuts >
+  jbn-player; press Apply there, or nothing is saved.
+- A focused window that captures the whole keyboard (virtual machines, remote
+  desktops) keeps the shortcut from firing while it has the focus.
+
+Without the portal (Sway, GNOME before 48, X11 window managers), Settings >
+Shortcut says so; add a shortcut in your desktop settings that runs:
 
 ```sh
 /home/<your user>/.local/bin/jbn-player --toggle
@@ -132,7 +145,7 @@ prints yours). It opens the popup, or closes it if it is open (the player must
 be running).
 
 - KDE Plasma: System Settings > Keyboard > Shortcuts > Add New > Command or
-  Script, paste the command, then assign the keys (for example Ctrl+Alt+J).
+  Script, paste the command, then assign the keys.
 - GNOME: Settings > Keyboard > View and Customize Shortcuts > Custom
   Shortcuts > +.
 
@@ -145,8 +158,8 @@ Other Linux notes:
 ## Use
 
 1. Start jbn-player and look for the tray icon.
-2. Left-click the icon, or press Ctrl+Alt+J (on Linux, the shortcut you set
-   up above), to open the popup (right-click for the menu: play/pause, next,
+2. Left-click the icon, or press Ctrl+Alt+J (on Linux, the keys your desktop
+   assigned), to open the popup (right-click for the menu: play/pause, next,
    previous, open, quit).
 3. First run opens the server setup: enter your Navidrome URL, user and password.
 4. Run a library sync, then browse or search and play.
@@ -196,7 +209,7 @@ internal/player       libmpv wrapper + queue
 internal/offline      offline copies
 internal/ipc          loopback HTTP + token between the popup and the player
 internal/tray         tray icon and menu
-internal/hotkey       global shortcut that toggles the popup (RegisterHotKey)
+internal/hotkey       global shortcut that toggles the popup (RegisterHotKey; Linux: XDG portal)
 internal/island       popup window (WebView2 / WebKitGTK) and its UI
 packaging/            Linux desktop entry
 spikes/               throwaway measurements; own modules

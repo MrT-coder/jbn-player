@@ -35,6 +35,7 @@ func startHotkey(onPress func()) *hotkeyCtl {
 func (h *hotkeyCtl) HotkeyStatus() hotkey.Status { return h.mgr.Status() }
 func (h *hotkeyCtl) HotkeySuspend()              { h.mgr.Suspend() }
 func (h *hotkeyCtl) HotkeyResume()               { h.mgr.Resume() }
+func (h *hotkeyCtl) HotkeyConfigure() error      { return h.mgr.Configure() }
 
 // HotkeySet validates, registers and saves a new shortcut ("" turns it off).
 // Nothing is saved when Windows refuses it.

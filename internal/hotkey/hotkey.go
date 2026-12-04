@@ -184,7 +184,18 @@ type Status struct {
 	Hotkey  string `json:"hotkey"`  // "" = off
 	Active  bool   `json:"active"`  // registered with the system right now
 	Default string `json:"default"` // Default, for the "reset" button
-	// Unsupported: this platform cannot register global shortcuts (Linux);
-	// a desktop shortcut can run `jbn-player --toggle` instead.
+	// Unsupported: this desktop cannot register global shortcuts (Linux
+	// without the GlobalShortcuts portal); a desktop shortcut can run
+	// `jbn-player --toggle` instead.
 	Unsupported bool `json:"unsupported,omitempty"`
+
+	// The fields below are only set on Linux, where the desktop owns the keys.
+	// Desktop: Hotkey holds the keys the desktop assigned ("" = none yet).
+	Desktop bool `json:"desktop,omitempty"`
+	// Off: the shortcut is turned off (Hotkey alone cannot tell, see Desktop).
+	Off bool `json:"off,omitempty"`
+	// Configurable: the desktop can show its own dialog to change the keys.
+	Configurable bool `json:"configurable,omitempty"`
+	// Failure: why the last request to the desktop failed (cancelled, ...).
+	Failure string `json:"failure,omitempty"`
 }
