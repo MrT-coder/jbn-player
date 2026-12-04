@@ -209,3 +209,9 @@ func (m *Manager) Stop() {
 	procPostThreadMessage.Call(uintptr(m.tid), wmQuit, 0, 0)
 	<-m.done
 }
+
+// Configure is for desktops that own the keys (Linux); on Windows the window
+// records the new shortcut itself.
+func (m *Manager) Configure() error {
+	return errors.New("change the shortcut with the Change button")
+}

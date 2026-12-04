@@ -852,6 +852,34 @@ function comboOf(e) {
   return { combo: [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', key].filter(Boolean).join('+') };
 }
 
+// On Linux the desktop owns the keys (GlobalShortcuts portal): the window shows
+// what the desktop assigned and opens the desktop's dialog to change it.
+function DesktopShortcut({ st, setSt, toast }) {
+  const [hint, setHint] = useState('');
+  const run = async (op, value, done) => {
+    const r = await window.hotkeyDo(op, value);
+    if (r.error) { setHint(r.error); return; }
+    setSt(r); setHint(''); if (done) toast(done);
+  };
+  const keys = st.off ? 'Off'
+    : st.hotkey || (st.active || st.failure ? 'No keys assigned' : 'Waiting for the desktop…');
+  return html`<div class="card" style="margin-bottom:16px">
+    <h2 style="margin-top:0">Shortcut</h2>
+    <div class="sub" style="white-space:normal">Opens and closes this window from anywhere, even inside a game.</div>
+    <div class="row" style="margin-top:8px">
+      <span class="kbd grow">${keys}</span>
+      ${st.off
+        ? html`<button class="sm" onClick=${() => run('set', st.default, 'Shortcut turned on')}>Turn on</button>`
+        : st.configurable ? html`<button class="sm" onClick=${() => run('configure', '')}>Change</button>` : ''}
+    </div>
+    ${hint ? html`<div class="banner" style="margin:8px 0 0">${hint}</div>` : ''}
+    ${!st.off ? html`<div class="row" style="margin-top:6px">
+      <button class="ghost sm" onClick=${() => run('set', '', 'Shortcut turned off')}>Turn off</button>
+    </div>` : ''}
+    <div class="sub" style="white-space:normal;margin-top:6px">Your desktop keeps the keys. You can also change them in its settings (KDE: System Settings › Shortcuts › jbn-player); press Apply there to save.</div>
+  </div>`;
+}
+
 function ShortcutSettings({ toast }) {
   const [st, setSt] = useState(null);
   const [rec, setRec] = useState(false);
@@ -865,6 +893,7 @@ function ShortcutSettings({ toast }) {
     <div class="sub" style="white-space:normal">This system does not let apps register global shortcuts. Add one in your desktop settings (KDE: System Settings › Shortcuts › Add New › Command) that runs:</div>
     <div class="row" style="margin-top:8px"><span class="kbd grow">jbn-player --toggle</span></div>
   </div>`;
+  if (st.desktop) return html`<${DesktopShortcut} st=${st} setSt=${setSt} toast=${toast} />`;
 
   const start = async () => { setHint(''); setRec(true); await window.hotkeyDo('suspend', ''); };
   const stop = async () => { setRec(false); setHint(''); setSt(await window.hotkeyDo('resume', '')); };

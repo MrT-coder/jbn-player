@@ -73,6 +73,7 @@ type Hotkeys interface {
 	HotkeySet(s string) error // "" = off; fails when another app has it
 	HotkeySuspend()           // release it while the window records a new one
 	HotkeyResume()
+	HotkeyConfigure() error // open the desktop's own shortcut dialog (Linux)
 }
 
 // Window is what the tray process exposes so `jbn-player --toggle` (bound to a
@@ -289,6 +290,8 @@ func Serve(path string, c Controller) (stop func(), err error) {
 			case "resume":
 				h.HotkeyResume()
 				replyHotkey(w, h, nil)
+			case "configure":
+				replyHotkey(w, h, h.HotkeyConfigure())
 			default:
 				http.NotFound(w, r)
 			}
@@ -526,7 +529,7 @@ func (c *Client) ToggleWindow() error {
 func (c *Client) Hotkey() (hotkey.Status, error) { return c.hotkey(http.MethodGet, "hotkey", nil) }
 
 // HotkeyDo runs a shortcut op (set with the shortcut in r.Name, suspend,
-// resume) and returns the new status.
+// resume, configure) and returns the new status.
 func (c *Client) HotkeyDo(op string, r Request) (hotkey.Status, error) {
 	return c.hotkey(http.MethodPost, "hotkey/"+op, &r)
 }

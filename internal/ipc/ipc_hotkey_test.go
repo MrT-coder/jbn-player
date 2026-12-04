@@ -9,10 +9,11 @@ import (
 
 type hkFake struct {
 	*fake
-	hotkey    string
-	active    bool
-	suspended bool
-	err       error
+	hotkey     string
+	active     bool
+	suspended  bool
+	configured bool
+	err        error
 }
 
 func (h *hkFake) HotkeyStatus() hotkey.Status {
@@ -27,6 +28,10 @@ func (h *hkFake) HotkeySet(s string) error {
 }
 func (h *hkFake) HotkeySuspend() { h.suspended = true }
 func (h *hkFake) HotkeyResume()  { h.suspended = false }
+func (h *hkFake) HotkeyConfigure() error {
+	h.configured = true
+	return h.err
+}
 
 func TestHotkeyRoundTrip(t *testing.T) {
 	h := &hkFake{fake: &fake{}, hotkey: "Ctrl+Alt+J", active: true}
@@ -43,6 +48,9 @@ func TestHotkeyRoundTrip(t *testing.T) {
 	}
 	if st, err := c.HotkeyDo("set", Request{Name: "Ctrl+Shift+K"}); err != nil || st.Hotkey != "Ctrl+Shift+K" {
 		t.Fatalf("set: %+v, %v", st, err)
+	}
+	if _, err := c.HotkeyDo("configure", Request{}); err != nil || !h.configured {
+		t.Fatalf("configure: %v, %v", err, h.configured)
 	}
 	h.err = errors.New("another application already uses this shortcut")
 	if _, err := c.HotkeyDo("set", Request{Name: "Ctrl+Alt+P"}); err == nil || err.Error() != h.err.Error() {
