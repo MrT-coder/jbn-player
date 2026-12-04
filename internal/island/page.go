@@ -93,5 +93,7 @@ func (svc *service) bindings() map[string]any {
 		"mixOptions":     svc.MixOptions,
 		"mixCount":       svc.MixCount,
 		"playMix":        svc.PlayMix,
+		"updateInfo":     svc.UpdateInfo,
+		"updateDo":       svc.UpdateDo,
 	}
 }

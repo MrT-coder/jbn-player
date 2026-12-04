@@ -937,7 +937,56 @@ function ShortcutSettings({ toast }) {
   </div>`;
 }
 
-function Settings({ onChanged, toast, setVolume, volume, ap, setAp }) {
+// ---------- Updates ----------
+
+// installUpdate starts the installer; it stops and restarts jbn-player.
+async function installUpdate(toast) {
+  const r = await window.updateDo('install', '');
+  if (r.error) { toast(r.error, 'err'); return; }
+  toast('Updating… jbn-player restarts in a moment');
+}
+
+// UpdateNotice: a newer release is out and the user has not said "Later" to it.
+function UpdateNotice({ upd, setUpd, toast }) {
+  if (!upd || !upd.available || upd.dismissed) return '';
+  const later = async () => {
+    await window.updateDo('dismiss', upd.latest);
+    setUpd({ ...upd, dismissed: true });
+  };
+  return html`<div class="update" role="status">
+    <span>jbn-player ${upd.latest} is available.${upd.canInstall ? '' : ' Run the install command again to update.'}</span>
+    ${upd.canInstall ? html`<button class="primary sm" onClick=${() => installUpdate(toast)}>Update</button>` : ''}
+    <button class="ghost sm" onClick=${later}>Later</button>
+  </div>`;
+}
+
+function AboutSettings({ upd, setUpd, toast }) {
+  const [checking, setChecking] = useState(false);
+  if (!upd) return '';
+  const check = async () => {
+    setChecking(true);
+    const r = await window.updateInfo(true);
+    setChecking(false);
+    setUpd(r);
+    if (r.error) toast('Could not check: ' + r.error, 'err');
+    else if (!r.available) toast('jbn-player is up to date');
+  };
+  const dev = !/^v\d/.test(upd.current);
+  return html`<div class="card" style="margin-bottom:16px">
+    <h2 style="margin-top:0">About</h2>
+    <div class="row">
+      <span class="grow">jbn-player ${upd.current}</span>
+      ${!dev ? html`<button class="sm" disabled=${checking} onClick=${check}>${checking ? 'Checking…' : 'Check now'}</button>` : ''}
+    </div>
+    ${upd.available ? html`<div class="row" style="margin-top:8px">
+      <span class="grow">${upd.latest} is available.${upd.canInstall ? '' : ' Run the install command again to update.'}</span>
+      ${upd.canInstall ? html`<button class="primary sm" onClick=${() => installUpdate(toast)}>Update</button>` : ''}
+    </div>` : ''}
+    ${dev ? html`<div class="sub" style="white-space:normal;margin-top:6px">A development build does not look for updates.</div>` : ''}
+  </div>`;
+}
+
+function Settings({ onChanged, toast, setVolume, volume, ap, setAp, upd, setUpd }) {
   const [list, setList] = useState(null);
   const [form, setForm] = useState(null); // null = list, {} = new, server = edit
   const [armed, setArmed] = useState('');
@@ -963,6 +1012,7 @@ function Settings({ onChanged, toast, setVolume, volume, ap, setAp }) {
     <${ShortcutSettings} toast=${toast} />
     <${OfflineSettings} toast=${toast} />
     <${SongkeySettings} toast=${toast} />
+    <${AboutSettings} upd=${upd} setUpd=${setUpd} toast=${toast} />
     <div class="row between" style="margin-bottom:12px"><h2 style="margin:0">Servers</h2><button class="primary" onClick=${() => setForm({})}>+ Add server</button></div>
     <ul class="servers">${list.map((s, i) => html`
       <li class=${'server' + (s.active ? ' active' : '')} key=${s.id} style=${{ animationDelay: i * 40 + 'ms' }}>
@@ -992,6 +1042,7 @@ function App() {
   const [info, setInfo] = useState(null);
   const [syncing, setSyncing] = useState(false);
   const [ap, setApState] = useState(initialAppearance);
+  const [upd, setUpd] = useState(null); // update notice (update.go)
   const toastTimer = useRef(0);
   const volTouched = useRef(0); // while the slider is being used, polled volumes must not move it back
   const volTimer = useRef(0);
@@ -1082,6 +1133,9 @@ function App() {
   };
   const sync = { info, syncing, run: runSync };
 
+  // At most once a day the popup asks GitHub for a newer release.
+  useEffect(() => { window.updateInfo(false).then(setUpd); }, []);
+
   // First run: no server yet means the setup form comes first.
   useEffect(() => { window.getServers().then((l) => { if (l.length === 0) setTab('settings'); }); }, []);
 
@@ -1094,7 +1148,8 @@ function App() {
     ${tab === 'songs' ? html`<${Songs} key=${libKey} act=${act} toast=${toast} sync=${sync} playAll=${playAll} goSettings=${() => setTab('settings')} setPs=${setPs} />` : ''}
     ${tab === 'playlists' ? html`<${Playlists} key=${libKey} act=${act} toast=${toast} sync=${sync} />` : ''}
     ${tab === 'now' ? html`<${NowPlaying} ps=${ps} act=${act} goLibrary=${() => setTab('albums')} setVolume=${setVolume} />` : ''}
-    ${tab === 'settings' ? html`<${Settings} onChanged=${() => setLibKey(libKey + 1)} toast=${toast} setVolume=${setVolume} volume=${ps.volume} ap=${ap} setAp=${setAp} />` : ''}
+    ${tab === 'settings' ? html`<${Settings} onChanged=${() => setLibKey(libKey + 1)} toast=${toast} setVolume=${setVolume} volume=${ps.volume} ap=${ap} setAp=${setAp} upd=${upd} setUpd=${setUpd} />` : ''}
+    ${tab !== 'settings' ? html`<${UpdateNotice} upd=${upd} setUpd=${setUpd} toast=${toast} />` : ''}
     ${ps.error && tab !== 'settings' ? html`<div class="banner" style="margin:0 16px 8px">${ps.error}</div>` : ''}
     ${tab !== 'now' ? html`<${MiniPlayer} ps=${ps} act=${act} open=${() => setTab('now')} />` : ''}
     ${toastMsg ? html`<div class=${'toast ' + toastMsg.kind}>${toastMsg.text}</div>` : ''}
