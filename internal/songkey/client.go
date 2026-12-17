@@ -50,6 +50,7 @@ type Job struct {
 	URL     string `json:"url,omitempty"`
 	Updated string `json:"updated,omitempty"`
 	NextTry string `json:"next_try,omitempty"` // RFC 3339; not reliable inside Songs
+	Batch   string `json:"batch,omitempty"`    // the playlist job it came with
 	Songs   []Job  `json:"songs,omitempty"`    // only for a playlist asked by its id
 }
 
@@ -150,6 +151,31 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 	var r Status
 	err := c.do(ctx, http.MethodGet, "/status?format=json", nil, &r)
 	return r, err
+}
+
+// Failed returns the songs that were requested and never arrived.
+func (c *Client) Failed(ctx context.Context) ([]Job, error) {
+	var r struct {
+		Failed []Job `json:"failed"`
+	}
+	err := c.do(ctx, http.MethodGet, "/failed?format=json", nil, &r)
+	return r.Failed, err
+}
+
+// Retry starts a failed job again, or brings a scheduled retry forward. An
+// empty id retries everything in Failed. The returned jobs have new ids.
+func (c *Client) Retry(ctx context.Context, id string) ([]Job, error) {
+	form := url.Values{"format": {"json"}}
+	if id == "" {
+		form.Set("all", "1")
+	} else {
+		form.Set("job", id)
+	}
+	var r struct {
+		Retrying []Job `json:"retrying"`
+	}
+	err := c.do(ctx, http.MethodPost, "/retry", strings.NewReader(form.Encode()), &r)
+	return r.Retrying, err
 }
 
 // do sends a request and decodes a JSON reply into out. Any 2xx status is a

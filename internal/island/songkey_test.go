@@ -87,7 +87,22 @@ func newSkWorld(t *testing.T) *skWorld {
 			rw.WriteHeader(http.StatusNotFound)
 			io.WriteString(rw, `{"error":{"code":"job_not_found","message":"no job with that id"}}`)
 		case r.URL.Path == "/status":
-			io.WriteString(rw, `{"playlist":{"id":"pl-all","name":"DETODO"},"indexed":1,"active":[],"recent":[]}`)
+			io.WriteString(rw, `{"playlist":{"id":"pl-all","name":"DETODO"},"indexed":1,"active":[{"id":"x1","state":"queued","title":"X"}],"recent":[{"id":"x2","state":"filed","title":"Y"}]}`)
+		case r.URL.Path == "/failed":
+			io.WriteString(rw, `{"failed":[{"id":"j1","state":"failed","title":"T","reason":"gone"},{"id":"f2","state":"failed","title":"U"}]}`)
+		case r.URL.Path == "/retry":
+			_ = r.ParseForm()
+			switch {
+			case r.PostForm.Get("job") == "j1":
+				rw.WriteHeader(http.StatusAccepted)
+				io.WriteString(rw, `{"retrying":[{"id":"n1","state":"received","title":"T","batch":"p1"}]}`)
+			case r.PostForm.Get("all") == "1":
+				rw.WriteHeader(http.StatusAccepted)
+				io.WriteString(rw, `{"retrying":[{"id":"n1","state":"received","title":"T"},{"id":"n2","state":"received","title":"U"}]}`)
+			default:
+				rw.WriteHeader(http.StatusConflict)
+				io.WriteString(rw, `{"error":{"code":"not_retryable","message":"only failed jobs can be retried"}}`)
+			}
 		}
 	}))
 	t.Cleanup(sk.Close)
@@ -311,5 +326,39 @@ func TestSongkeySavedURLDropsTheEndpoint(t *testing.T) {
 	base := w.s.GetSongkey().URL
 	if r := w.s.SaveSongkey(songkeyInput{URL: base + "/add"}); r.Error != "" || r.URL != base {
 		t.Fatalf("got %+v, want %s", r, base)
+	}
+}
+
+func TestSongkeyDownloadsShowsEverythingSongkeyIsDoing(t *testing.T) {
+	w := newSkWorld(t)
+	d := w.s.SongkeyDownloads()
+	if d.Error != "" || len(d.Active) != 1 || d.Active[0].ID != "x1" || len(d.Recent) != 1 || len(d.Failed) != 2 || d.Failed[0].Reason != "gone" {
+		t.Fatalf("got %+v", d)
+	}
+}
+
+func TestSongkeyRetryFollowsTheNewJobInsteadOfTheOldOne(t *testing.T) {
+	w := newSkWorld(t)
+	w.s.SongkeyAdd("https://youtu.be/Cr8K88UcO5s") // j1
+	w.set("failed", false)
+	w.s.SongkeyJobs()
+	if r := w.s.SongkeyRetry("nope"); r.Error != "only failed jobs can be retried" || states(r) != "j1=failed" {
+		t.Fatalf("refused: %+v", r)
+	}
+	if r := w.s.SongkeyRetry("j1"); r.Error != "" || states(r) != "n1=received" || r.Jobs[0].Batch != "p1" {
+		t.Fatalf("retry: %+v", r)
+	}
+	if r := w.s.SongkeyRetry(""); r.Error != "" || states(r) != "n1=received n2=received" {
+		t.Fatalf("retry all: %+v", r)
+	}
+}
+
+func TestSongkeyRetryAllDropsTheFailedRows(t *testing.T) {
+	w := newSkWorld(t)
+	w.s.SongkeyAdd("https://youtu.be/Cr8K88UcO5s")
+	w.set("failed", false)
+	w.s.SongkeyJobs()
+	if r := w.s.SongkeyRetry(""); r.Error != "" || states(r) != "n1=received n2=received" {
+		t.Fatalf("got %+v", r)
 	}
 }

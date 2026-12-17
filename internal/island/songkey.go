@@ -270,6 +270,82 @@ func (s *service) SongkeyJobs() skJobsResult {
 	return out
 }
 
+type skDownloads struct {
+	Active []skJobView `json:"active"` // everything in progress, whoever asked for it
+	Failed []skJobView `json:"failed"` // requested and never arrived
+	Recent []skJobView `json:"recent"` // the last finished ones
+	Error  string      `json:"error"`
+}
+
+func jobViews(jobs []songkey.Job) []skJobView {
+	out := make([]skJobView, len(jobs))
+	for i, j := range jobs {
+		out[i] = jobView(j)
+	}
+	return out
+}
+
+// SongkeyDownloads tells what songkey is doing, including what was sent from
+// the phone or started in MeTube.
+func (s *service) SongkeyDownloads() skDownloads {
+	c, err := s.songkeyClient()
+	if err != nil {
+		return skDownloads{Error: err.Error()}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	st, err := c.Status(ctx)
+	if err != nil {
+		return skDownloads{Error: err.Error()}
+	}
+	out := skDownloads{Active: jobViews(st.Active), Recent: jobViews(st.Recent)}
+	failed, err := c.Failed(ctx)
+	if err != nil {
+		out.Error = err.Error()
+	}
+	out.Failed = jobViews(failed)
+	return out
+}
+
+// SongkeyRetry asks songkey to try a job again (every failed one when id is
+// empty) and follows the new jobs in place of the old ones.
+func (s *service) SongkeyRetry(id string) skJobsResult {
+	s.skJobsMu.Lock()
+	defer s.skJobsMu.Unlock()
+	jobs := s.loadSkJobs()
+	out := skJobsResult{Jobs: append([]skJobView{}, jobs...), Filed: []string{}}
+	c, err := s.songkeyClient()
+	if err != nil {
+		out.Error = err.Error()
+		return out
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	started, err := c.Retry(ctx, id)
+	if err != nil {
+		out.Error = err.Error()
+		return out
+	}
+	fresh := map[string]bool{}
+	for _, j := range started {
+		fresh[j.ID] = true
+	}
+	out.Jobs = out.Jobs[:0]
+	for _, j := range jobs {
+		replaced := j.ID == id || (id == "" && j.State == songkey.StateFailed)
+		if !replaced && !fresh[j.ID] {
+			out.Jobs = append(out.Jobs, j)
+		}
+	}
+	for _, j := range started {
+		v := jobView(j)
+		v.Batch = j.Batch
+		out.Jobs = append(out.Jobs, v)
+	}
+	s.saveSkJobs(out.Jobs)
+	return out
+}
+
 // skAsker returns a function that gets the current state of a followed job.
 // The songs of one playlist are answered by a single request: songkey runs on
 // weak hardware and a playlist can hold hundreds of songs.

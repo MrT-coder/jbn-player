@@ -54,6 +54,8 @@ or a browser tab you have to keep open. jbn-player takes a different approach:
   Settings > Shortcut, which refuses a combination another application already
   registered (Windows). On Linux the desktop asks you once and then owns the
   keys (see "Keyboard shortcut on Linux" below)
+- Downloads tab: everything songkey is doing, including what you sent from the
+  phone, with the songs that failed, why, and a retry button for one or all
 - Resizable window: drag any edge, or press Ctrl+E (or the corner button) to
   switch between a compact and a wide size; both are remembered. The compact
   one closes when you click elsewhere, the wide one stays until you close it

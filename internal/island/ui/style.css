@@ -232,6 +232,10 @@ button.icon.on { color: var(--accent-hover); }
 .skstate.failed { color: var(--err); }
 .skstate.duplicate, .skstate.expanded, .skstate.retrying { color: var(--muted); }
 
+.card.sk h2 { margin: 0; } .card.sk h2 .sub { font-weight: 400; }
+.skjobs.all { max-height: none; }
+.skcols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 0 12px; align-items: start; }
+
 /* Shortcut: the current combination and the recording state */
 .kbd { display: inline-flex; align-items: center; min-height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); font: 600 13px/1 ui-monospace, Consolas, monospace; color: var(--text); background: transparent; }
 .kbd.rec { border-color: var(--accent); color: var(--accent); font-family: inherit; font-weight: 500; text-align: left; cursor: default; }
@@ -279,5 +283,5 @@ nav { order: 1; }
   nav button.active { box-shadow: inset 2px 0 0 var(--accent); }
   main { padding: 8px 24px 16px; }
   main > .card, main > form { max-width: 720px; }
-  .skjobs { max-height: 50vh; }
+  .skjobs:not(.all) { max-height: 50vh; }
 }

@@ -127,7 +127,7 @@ function useSk() {
   return SK;
 }
 const SK_DONE = new Set(['filed', 'failed', 'duplicate', 'expanded']);
-const SK_LABEL = { received: 'Checking', queued: 'Downloading', downloaded: 'Adding to playlist', failed: 'Failed', duplicate: 'Already in library', expanded: 'Nothing new' };
+const SK_LABEL = { filed: 'Added', received: 'Checking', queued: 'Downloading', downloaded: 'Adding to playlist', failed: 'Failed', duplicate: 'Already in library', expanded: 'Nothing new' };
 // A retrying job waits from minutes to a day: say when instead of spinning.
 function skLabel(j) {
   if (j.state !== 'retrying') return SK_LABEL[j.state] || j.state;
@@ -154,7 +154,67 @@ async function skLoad() {
   if (SK.cfg.configured) skPoll();
 }
 
-function SongkeyAdd({ toast }) {
+// One job: what it is, where it stands and what can be done about it.
+const SkRow = ({ j, retry, dismiss }) => {
+  const still = SK_DONE.has(j.state) || j.state === 'retrying';
+  return html`<div class="skjob">
+    <div class="grow"><div class="row-title">${j.title || j.id}</div>
+      <div class="sub" title=${j.reason || ''}>${[j.artist, j.reason].filter(Boolean).join(' · ')}</div></div>
+    <span class=${'skstate ' + j.state}>${still ? '' : html`<span class="ico spin"><${Icon} name="sync" size=${12} /></span>`}${skLabel(j)}</span>
+    ${retry && (j.state === 'failed' || j.state === 'retrying') ? html`<${IconBtn} name="sync" title="Retry now" cls="sm" size=${14} onClick=${retry} />` : ''}
+    ${dismiss && still ? html`<${IconBtn} name="close" title="Dismiss" cls="sm" size=${14} onClick=${dismiss} />` : ''}
+  </div>`;
+};
+
+// Everything songkey is doing, not only what this window sent.
+function Downloads({ toast }) {
+  const sk = useSk();
+  const [d, setD] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const timer = useRef(0);
+  const alive = useRef(true);
+  const load = async () => {
+    clearTimeout(timer.current);
+    const r = await window.songkeyDownloads();
+    if (!alive.current) return;
+    setD((prev) => (r.error && !r.active ? { ...(prev || { active: [], failed: [], recent: [] }), error: r.error } : r));
+    const moving = (r.active || []).some((j) => j.state !== 'retrying');
+    clearTimeout(timer.current);
+    timer.current = setTimeout(load, moving ? 5000 : 30000);
+  };
+  // A followed job that appears, moves or ends changes these lists too.
+  const followed = sk.jobs.map((j) => j.id + j.state).join();
+  useEffect(() => { load(); }, [followed]);
+  useEffect(() => () => { alive.current = false; clearTimeout(timer.current); }, []);
+  const retry = async (id) => {
+    if (busy) return;
+    setBusy(true);
+    const r = await window.songkeyRetry(id);
+    setBusy(false);
+    if (r.error) return toast(r.error, 'err');
+    skTake(r);
+    load();
+    toast('Trying again');
+  };
+  const list = (title, jobs, extra) => jobs.length ? html`<section class="card sk">
+    <div class="row between"><h2>${title} <span class="sub">${jobs.length}</span></h2>${extra || ''}</div>
+    <div class="skjobs all">${jobs.map((j) => html`<${SkRow} key=${j.id} j=${j} retry=${() => retry(j.id)} />`)}</div>
+  </section>` : '';
+  const failed = d ? d.failed : [];
+  const recent = d ? d.recent.filter((j) => j.state !== 'failed') : []; // those are listed above
+  return html`<main>
+    <${SongkeyAdd} toast=${toast} list=${false} />
+    ${d && d.error ? html`<div class="banner">${d.error}</div>` : ''}
+    ${d && !d.error && !d.active.length && !failed.length && !recent.length ? html`<div class="empty">No downloads yet.</div>` : ''}
+    ${d ? html`<div class="skcols">
+      ${list('In progress', d.active)}
+      ${list('Failed', failed, html`<button class="sm" disabled=${busy} onClick=${() => retry('')}>Retry all</button>`)}
+      ${list('Finished', recent)}
+    </div>` : ''}
+  </main>`;
+}
+
+function SongkeyAdd({ toast, list = true }) {
   const sk = useSk();
   const [link, setLink] = useState('');
   const [busy, setBusy] = useState(false);
@@ -178,13 +238,8 @@ function SongkeyAdd({ toast }) {
       <button type="submit" class="primary" disabled=${busy || !link.trim()}>${busy ? 'Sending…' : 'Add'}</button>
     </form>
     ${reply ? html`<div class=${'skmsg ' + reply.kind}>${reply.text}<button class="icon ghost sm" title="Hide" aria-label="Hide" onClick=${() => setReply(null)}><${Icon} name="close" size=${13} /></button></div>` : ''}
-    ${sk.jobs.length ? html`<div class="skjobs">${sk.jobs.map((j) => html`
-      <div class="skjob" key=${j.id}>
-        <div class="grow"><div class="row-title">${j.title || j.id}</div>
-          <div class="sub">${[j.artist, j.reason].filter(Boolean).join(' · ')}</div></div>
-        <span class=${'skstate ' + j.state}>${SK_DONE.has(j.state) || j.state === 'retrying' ? '' : html`<span class="ico spin"><${Icon} name="sync" size=${12} /></span>`}${skLabel(j)}</span>
-        ${SK_DONE.has(j.state) || j.state === 'retrying' ? html`<${IconBtn} name="close" title="Dismiss" cls="sm" size=${14} onClick=${async () => skTake(await window.songkeyDismiss(j.id))} />` : ''}
-      </div>`)}</div>` : ''}
+    ${list && sk.jobs.length ? html`<div class="skjobs">${sk.jobs.map((j) => html`<${SkRow} key=${j.id} j=${j}
+      dismiss=${async () => skTake(await window.songkeyDismiss(j.id))} />`)}</div>` : ''}
   </div>`;
 }
 
@@ -1156,7 +1211,9 @@ function App() {
   // First run: no server yet means the setup form comes first.
   useEffect(() => { window.getServers().then((l) => { if (l.length === 0) setTab('settings'); }); }, []);
 
-  const tabs = [['albums', 'Albums', 'albums'], ['songs', 'Songs', 'songs'], ['playlists', 'Playlists', 'playlists'], ['now', 'Playing', 'playing'], ['settings', 'Settings', 'settings']];
+  const sk = useSk(); // without songkey there is nothing to download from
+  const tabs = [['albums', 'Albums', 'albums'], ['songs', 'Songs', 'songs'], ['playlists', 'Playlists', 'playlists'],
+    ...(sk.cfg && sk.cfg.configured ? [['downloads', 'Downloads', 'download']] : []), ['now', 'Playing', 'playing'], ['settings', 'Settings', 'settings']];
   return html`
     <div class="grip" title="Drag to move" onMouseDown=${() => window.startDrag()}></div>
     ${['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((e) => html`<div class=${'rz ' + e} onMouseDown=${(ev) => { if (ev.button === 0) { ev.preventDefault(); window.startResize(e); } }}></div>`)}
@@ -1169,6 +1226,7 @@ function App() {
     ${tab === 'albums' ? html`<${Albums} key=${libKey} act=${act} toast=${toast} goSettings=${() => setTab('settings')} offline=${offline} onOffline=${() => goOffline(true)} />` : ''}
     ${tab === 'songs' ? html`<${Songs} key=${libKey} act=${act} toast=${toast} sync=${sync} playAll=${playAll} goSettings=${() => setTab('settings')} setPs=${setPs} />` : ''}
     ${tab === 'playlists' ? html`<${Playlists} key=${libKey} act=${act} toast=${toast} sync=${sync} />` : ''}
+    ${tab === 'downloads' ? html`<${Downloads} key=${libKey} toast=${toast} />` : ''}
     ${tab === 'now' ? html`<${NowPlaying} ps=${ps} act=${act} goLibrary=${() => setTab('albums')} setVolume=${setVolume} />` : ''}
     ${tab === 'settings' ? html`<${Settings} onChanged=${() => setLibKey(libKey + 1)} toast=${toast} setVolume=${setVolume} volume=${ps.volume} ap=${ap} setAp=${setAp} upd=${upd} setUpd=${setUpd} />` : ''}
     ${tab !== 'settings' ? html`<${UpdateNotice} upd=${upd} setUpd=${setUpd} toast=${toast} />` : ''}

@@ -186,3 +186,39 @@ func TestJobOfAPlaylistCarriesItsSongs(t *testing.T) {
 		t.Fatalf("got %+v %v", j, err)
 	}
 }
+
+func TestFailedAndRetry(t *testing.T) {
+	var asked []string
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		asked = append(asked, r.Method+" "+r.URL.Path+" job="+r.Form.Get("job")+" all="+r.Form.Get("all")+" "+r.Form.Get("format"))
+		switch {
+		case r.URL.Path == "/failed":
+			io.WriteString(w, `{"failed":[{"id":"f1","state":"failed","title":"T","reason":"gone"}]}`)
+		case r.Form.Get("job") == "busy":
+			w.WriteHeader(http.StatusConflict)
+			io.WriteString(w, `{"error":{"code":"not_retryable","message":"only failed jobs can be retried"}}`)
+		default:
+			w.WriteHeader(http.StatusAccepted)
+			io.WriteString(w, `{"retrying":[{"id":"n1","state":"received","title":"T","batch":"p1"}]}`)
+		}
+	})
+	f, err := c.Failed(context.Background())
+	if err != nil || len(f) != 1 || f[0].Reason != "gone" {
+		t.Fatalf("failed: %+v %v", f, err)
+	}
+	j, err := c.Retry(context.Background(), "f1")
+	if err != nil || len(j) != 1 || j[0].ID != "n1" || j[0].Batch != "p1" {
+		t.Fatalf("retry: %+v %v", j, err)
+	}
+	if _, err = c.Retry(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.Retry(context.Background(), "busy"); !IsCode(err, "not_retryable") {
+		t.Fatalf("got %v", err)
+	}
+	want := "GET /failed job= all= json|POST /retry job=f1 all= json|POST /retry job= all=1 json|POST /retry job=busy all= json"
+	if got := strings.Join(asked, "|"); got != want {
+		t.Fatalf("asked %s", got)
+	}
+}
