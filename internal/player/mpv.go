@@ -67,7 +67,7 @@ type Player struct {
 	h       uintptr
 	q       queue
 	resolve Resolver
-	onTrack func(Track)
+	onTrack func(t Track, paused bool)
 
 	cfg       settings.Settings // volume, device, equalizer
 	cfgPath   string
@@ -138,11 +138,20 @@ func New(dll string, resolve Resolver, cfg settings.Settings, cfgPath string) (*
 	return p, nil
 }
 
-// OnTrack registers a callback invoked whenever a track starts loading.
-func (p *Player) OnTrack(f func(Track)) {
+// OnTrack registers a callback invoked whenever a track starts loading, and
+// when the current one is paused, resumed or was the last of the queue (which
+// counts as paused). It must not call the player back.
+func (p *Player) OnTrack(f func(t Track, paused bool)) {
 	p.mu.Lock()
 	p.onTrack = f
 	p.mu.Unlock()
+}
+
+// tell reports the current track to the OnTrack callback. Caller holds p.mu.
+func (p *Player) tell(paused bool) {
+	if t, ok := p.q.current(); ok && p.onTrack != nil {
+		p.onTrack(t, paused)
+	}
 }
 
 func (p *Player) cmd(args ...string) error {
@@ -188,9 +197,20 @@ func (p *Player) events() {
 		case evEndFile:
 			data := *(*unsafe.Pointer)(unsafe.Add(ev, 16)) // mpv_event.data
 			if data != nil && *(*int32)(data) == endEOF {
-				p.Next()
+				p.finished()
 			}
 		}
+	}
+}
+
+// finished goes on to the next track once one has played to its end.
+func (p *Player) finished() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.q.next(); ok {
+		_ = p.playCurrent()
+	} else {
+		p.tell(true)
 	}
 }
 
@@ -200,9 +220,7 @@ func (p *Player) playCurrent() error {
 	if !ok {
 		return errors.New("nothing to play")
 	}
-	if p.onTrack != nil {
-		p.onTrack(t)
-	}
+	p.tell(false)
 	url := p.resolve(t)
 	if url == "" {
 		return errors.New("no server configured")
@@ -237,6 +255,7 @@ func (p *Player) PlayNow(ts []Track, start int) error {
 		return p.playCurrent()
 	}
 	if !p.q.playNow(ts[start]) {
+		p.tell(false)
 		return p.cmd("set", "pause", "no") // already the current track: just make sure it plays
 	}
 	return p.playCurrent()
@@ -328,7 +347,9 @@ func (p *Player) TogglePause() error {
 	if _, ok := p.q.current(); ok && p.idle() {
 		return p.playCurrent()
 	}
-	return p.cmd("cycle", "pause")
+	err := p.cmd("cycle", "pause")
+	p.tell(p.prop("pause") == "yes")
+	return err
 }
 
 // Next plays the next track; at the end of the queue it just stops.

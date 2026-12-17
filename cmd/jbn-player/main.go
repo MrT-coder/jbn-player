@@ -105,7 +105,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer p.Close()
-	p.OnTrack(func(t player.Track) { tray.SetTooltip(fmt.Sprintf("%s - %s", t.Artist, t.Title)) })
+	p.OnTrack(func(t player.Track, paused bool) { tray.SetTooltip(tray.NowPlaying(t.Artist, t.Title, paused)) })
 
 	// The window may change the servers and the accent color: pick both up when it closes.
 	appearancePath, _ := settings.AppearancePath()
