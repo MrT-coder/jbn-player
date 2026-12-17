@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -110,6 +111,28 @@ type Status struct {
 	Indexed  int      `json:"indexed"`
 	Active   []Job    `json:"active"`
 	Recent   []Job    `json:"recent"`
+	// Features names what this songkey can do; older ones send none.
+	Features []string `json:"features,omitempty"`
+}
+
+// FeatureMeTubeClear: the songkey has ClearMeTube.
+const FeatureMeTubeClear = "metube_clear"
+
+// Has reports whether this songkey can do something.
+func (s Status) Has(feature string) bool { return slices.Contains(s.Features, feature) }
+
+// What ClearMeTube removes from MeTube's list.
+const (
+	ClearFinished = "finished"
+	ClearFailed   = "failed"
+	ClearAll      = "all"
+)
+
+// Cleared is the outcome of ClearMeTube. Kept entries are still needed by a
+// song on its way and can be cleared later.
+type Cleared struct {
+	Cleared int `json:"cleared"`
+	Kept    int `json:"kept"`
 }
 
 // Error is an error reply. Error() is the server's human message.
@@ -216,6 +239,15 @@ func (c *Client) Retry(ctx context.Context, id string) ([]Job, error) {
 	}
 	err := c.do(ctx, http.MethodPost, "/retry", strings.NewReader(form.Encode()), &r)
 	return r.Retrying, err
+}
+
+// ClearMeTube empties MeTube's list of finished and failed downloads. It never
+// cancels one in progress.
+func (c *Client) ClearMeTube(ctx context.Context, what string) (Cleared, error) {
+	form := url.Values{"what": {what}, "format": {"json"}}
+	var r Cleared
+	err := c.do(ctx, http.MethodPost, "/metube/clear", strings.NewReader(form.Encode()), &r)
+	return r, err
 }
 
 // do sends a request and decodes a JSON reply into out. Any 2xx status is a

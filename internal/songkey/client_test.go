@@ -247,3 +247,25 @@ func TestTargetPlaylists(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestClearMeTube(t *testing.T) {
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/status" {
+			io.WriteString(w, `{"playlist":{"id":"p"},"version":"0.3.0","features":["target","metube_clear"]}`)
+			return
+		}
+		_ = r.ParseForm()
+		if r.Method != http.MethodPost || r.URL.Path != "/metube/clear" || r.PostForm.Get("what") != ClearFinished || r.PostForm.Get("format") != "json" {
+			t.Errorf("got %s %s %v", r.Method, r.URL.Path, r.PostForm)
+		}
+		io.WriteString(w, `{"cleared":12,"kept":1}`)
+	})
+	st, err := c.Status(context.Background())
+	if err != nil || !st.Has(FeatureMeTubeClear) || st.Has("other") {
+		t.Fatalf("got %+v %v", st, err)
+	}
+	r, err := c.ClearMeTube(context.Background(), ClearFinished)
+	if err != nil || r.Cleared != 12 || r.Kept != 1 {
+		t.Fatalf("got %+v %v", r, err)
+	}
+}

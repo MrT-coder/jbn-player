@@ -201,6 +201,14 @@ function Downloads({ toast }) {
     load();
     toast('Trying again');
   };
+  const clear = async (what) => {
+    if (busy) return;
+    setBusy(true);
+    const r = await window.songkeyClear(what);
+    setBusy(false);
+    if (r.error) return toast(r.error, 'err');
+    toast((r.cleared ? r.cleared + ' cleared' : 'Nothing to clear') + (r.kept ? ', ' + r.kept + ' still in use' : ''));
+  };
   const list = (title, jobs, extra) => jobs.length ? html`<section class="card sk">
     <div class="row between"><h2>${title} <span class="sub">${jobs.length}</span></h2>${extra || ''}</div>
     <div class="skjobs all">${jobs.map((j) => html`<${SkRow} key=${j.id} j=${j} retry=${() => retry(j.id)} />`)}</div>
@@ -216,6 +224,12 @@ function Downloads({ toast }) {
       ${list('Failed', failed, html`<button class="sm" disabled=${busy} onClick=${() => retry('')}>Retry all</button>`)}
       ${list('Finished', recent)}
     </div>` : ''}
+    ${d && d.canClear ? html`<section class="card sk">
+      <h2>MeTube list</h2>
+      <div class="sub" style="white-space:normal">Removes entries from MeTube's own page. Downloads in progress and the lists above stay.</div>
+      <div class="chips" style="margin-bottom:0">${[['finished', 'Clear finished'], ['failed', 'Clear failed'], ['all', 'Clear both']].map(([what, label]) => html`
+        <button class="sm" disabled=${busy} onClick=${() => clear(what)}>${label}</button>`)}</div>
+    </section>` : ''}
   </main>`;
 }
 

@@ -350,7 +350,9 @@ type skDownloads struct {
 	Active []skJobView `json:"active"` // everything in progress, whoever asked for it
 	Failed []skJobView `json:"failed"` // requested and never arrived
 	Recent []skJobView `json:"recent"` // the last finished ones
-	Error  string      `json:"error"`
+	// CanClear: this songkey can empty MeTube's list.
+	CanClear bool   `json:"canClear"`
+	Error    string `json:"error"`
 }
 
 func jobViews(jobs []songkey.Job) []skJobView {
@@ -374,13 +376,35 @@ func (s *service) SongkeyDownloads() skDownloads {
 	if err != nil {
 		return skDownloads{Error: err.Error()}
 	}
-	out := skDownloads{Active: jobViews(st.Active), Recent: jobViews(st.Recent)}
+	out := skDownloads{Active: jobViews(st.Active), Recent: jobViews(st.Recent), CanClear: st.Has(songkey.FeatureMeTubeClear)}
 	failed, err := c.Failed(ctx)
 	if err != nil {
 		out.Error = err.Error()
 	}
 	out.Failed = jobViews(failed)
 	return out
+}
+
+type skClearResult struct {
+	Cleared int    `json:"cleared"`
+	Kept    int    `json:"kept"` // still needed by a song on its way
+	Error   string `json:"error"`
+}
+
+// SongkeyClear empties MeTube's list: what is finished, failed or all. It goes
+// through songkey, which knows the entries it still needs.
+func (s *service) SongkeyClear(what string) skClearResult {
+	c, err := s.songkeyClient()
+	if err != nil {
+		return skClearResult{Error: err.Error()}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	r, err := c.ClearMeTube(ctx, what)
+	if err != nil {
+		return skClearResult{Error: err.Error()}
+	}
+	return skClearResult{Cleared: r.Cleared, Kept: r.Kept}
 }
 
 // SongkeyRetry asks songkey to try a job again (every failed one when id is

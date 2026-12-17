@@ -19,7 +19,7 @@ type skWorld struct {
 	filedIn  bool   // the new song is in the DETODO playlist
 	statusOK bool
 	jobs     map[string]string // extra jobs: id -> JSON of /status?job=id
-	targets  bool              // this songkey knows /playlists
+	targets  bool              // this songkey knows /playlists and /metube/clear
 	gymAsked int               // times the Gym playlist was read from Navidrome
 	asked    []string          // ids asked to /status?job=, in order
 	s        *service
@@ -97,7 +97,19 @@ func newSkWorld(t *testing.T) *skWorld {
 			rw.WriteHeader(http.StatusNotFound)
 			io.WriteString(rw, `{"error":{"code":"job_not_found","message":"no job with that id"}}`)
 		case r.URL.Path == "/status":
-			io.WriteString(rw, `{"playlist":{"id":"pl-all","name":"DETODO"},"indexed":1,"active":[{"id":"x1","state":"queued","title":"X"}],"recent":[{"id":"x2","state":"filed","title":"Y"}]}`)
+			io.WriteString(rw, `{"playlist":{"id":"pl-all","name":"DETODO"},"indexed":1,"active":[{"id":"x1","state":"queued","title":"X"}],"recent":[{"id":"x2","state":"filed","title":"Y"}]`)
+			if w.targets {
+				io.WriteString(rw, `,"features":["target","metube_clear"]`)
+			}
+			io.WriteString(rw, `}`)
+		case r.URL.Path == "/metube/clear":
+			_ = r.ParseForm()
+			if r.PostForm.Get("what") == "all" {
+				rw.WriteHeader(http.StatusBadGateway)
+				io.WriteString(rw, `{"error":{"code":"metube_unreachable","message":"MeTube does not answer"}}`)
+				return
+			}
+			io.WriteString(rw, `{"cleared":3,"kept":1}`)
 		case r.URL.Path == "/playlists" && w.targets:
 			io.WriteString(rw, `{"playlists":[{"id":"pl-all","name":"DETODO","song_count":1,"default":true},{"id":"gym","name":"Gym","song_count":0,"default":false}]}`)
 		case r.URL.Path == "/playlists":
@@ -421,5 +433,22 @@ func TestSongkeyFiledSongReportsItsTargets(t *testing.T) {
 	// Both songs are in the library; the one that missed its target says so.
 	if len(j.Filed) != 2 || !j.Refreshed || w.gymAsked != 1 || states(j) != "b=filed" || j.Jobs[0].Reason != "not added to Gym: no such playlist" {
 		t.Fatalf("filed: %+v, gym read %d times", j, w.gymAsked)
+	}
+}
+
+func TestSongkeyClearMeTube(t *testing.T) {
+	w := newSkWorld(t)
+	if w.s.SongkeyDownloads().CanClear {
+		t.Fatal("an older songkey cannot clear MeTube")
+	}
+	w.targets = true
+	if d := w.s.SongkeyDownloads(); d.Error != "" || !d.CanClear {
+		t.Fatalf("got %+v", d)
+	}
+	if r := w.s.SongkeyClear("finished"); r.Error != "" || r.Cleared != 3 || r.Kept != 1 {
+		t.Fatalf("got %+v", r)
+	}
+	if r := w.s.SongkeyClear("all"); r.Error != "MeTube does not answer" {
+		t.Fatalf("got %+v", r)
 	}
 }

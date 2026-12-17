@@ -86,6 +86,7 @@ func (svc *service) bindings() map[string]any {
 		"songkeyDismiss":   svc.SongkeyDismiss,
 		"songkeyDownloads": svc.SongkeyDownloads,
 		"songkeyPlaylists": svc.SongkeyPlaylists,
+		"songkeyClear":     svc.SongkeyClear,
 		"songkeyRetry":     svc.SongkeyRetry,
 		"getHotkey":        svc.GetHotkey,
 		"hotkeyDo":         svc.HotkeyDo,
