@@ -27,7 +27,8 @@ const (
 	ResultPlaylistReceived = "playlist_received"
 )
 
-// Job states, in order. filed, failed and duplicate are terminal.
+// Job states. filed, failed, duplicate and expanded are terminal; a retrying
+// job hit an error (Reason) and is tried again by itself at NextTry.
 const (
 	StateReceived   = "received"
 	StateQueued     = "queued"
@@ -35,9 +36,11 @@ const (
 	StateFiled      = "filed"
 	StateFailed     = "failed"
 	StateDuplicate  = "duplicate"
+	StateRetrying   = "retrying"
+	StateExpanded   = "expanded" // a playlist whose songs became jobs of their own
 )
 
-// Job is one song songkey is working on.
+// Job is one song, or one playlist request, songkey is working on.
 type Job struct {
 	ID      string `json:"id"`
 	State   string `json:"state"`
@@ -46,11 +49,17 @@ type Job struct {
 	Reason  string `json:"reason,omitempty"`
 	URL     string `json:"url,omitempty"`
 	Updated string `json:"updated,omitempty"`
+	NextTry string `json:"next_try,omitempty"` // RFC 3339; not reliable inside Songs
+	Songs   []Job  `json:"songs,omitempty"`    // only for a playlist asked by its id
 }
 
 // Terminal reports whether the job will not change any more.
 func (j Job) Terminal() bool {
-	return j.State == StateFiled || j.State == StateFailed || j.State == StateDuplicate
+	switch j.State {
+	case StateFiled, StateFailed, StateDuplicate, StateExpanded:
+		return true
+	}
+	return false
 }
 
 // Playlist is a YouTube playlist (in /add) or the library playlist (in /status).
@@ -102,9 +111,20 @@ type Client struct {
 	http        *http.Client
 }
 
-// New returns a client for base (a trailing slash is fine).
+// BaseURL cleans an address typed by a person: the one at hand is often the
+// phone's share link, which ends in /add and may carry a query.
+func BaseURL(s string) string {
+	s, _, _ = strings.Cut(strings.TrimSpace(s), "?")
+	s = strings.TrimRight(s, "/")
+	for _, endpoint := range []string{"/add", "/status"} {
+		s = strings.TrimRight(strings.TrimSuffix(s, endpoint), "/")
+	}
+	return s
+}
+
+// New returns a client for base (see BaseURL for what is tolerated).
 func New(base, token string) *Client {
-	return &Client{base: strings.TrimRight(base, "/"), token: token, http: &http.Client{Timeout: 20 * time.Second}}
+	return &Client{base: BaseURL(base), token: token, http: &http.Client{Timeout: 20 * time.Second}}
 }
 
 // Add sends a YouTube link (a song or a playlist). already_have comes back as

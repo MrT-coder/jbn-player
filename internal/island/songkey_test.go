@@ -18,6 +18,8 @@ type skWorld struct {
 	state    string // state of j1
 	filedIn  bool   // the new song is in the DETODO playlist
 	statusOK bool
+	jobs     map[string]string // extra jobs: id -> JSON of /status?job=id
+	asked    []string          // ids asked to /status?job=, in order
 	s        *service
 }
 
@@ -59,6 +61,9 @@ func newSkWorld(t *testing.T) *skWorld {
 		case r.URL.Path == "/add":
 			_ = r.ParseForm()
 			switch r.PostForm.Get("url") {
+			case "https://youtube.com/playlist?list=PL1":
+				rw.WriteHeader(http.StatusAccepted)
+				io.WriteString(rw, `{"result":"playlist_received","message":"PLAYLIST RECEIVED","playlist":{"id":"PL1","name":"Album"},"job":{"id":"p1","state":"received","title":"Album","playlist":"PL1","video_id":""}}`)
 			case "https://youtu.be/have":
 				rw.WriteHeader(http.StatusConflict)
 				io.WriteString(rw, `{"result":"already_have","message":"ALREADY HAVE IT\nOld"}`)
@@ -75,6 +80,9 @@ func newSkWorld(t *testing.T) *skWorld {
 				reason = `,"reason":"MeTube said no"`
 			}
 			io.WriteString(rw, `{"job":{"id":"j1","state":"`+w.state+`","title":"Tití Me Preguntó","artist":"Bad Bunny"`+reason+`}}`)
+		case r.URL.Path == "/status" && w.jobs[r.URL.Query().Get("job")] != "":
+			w.asked = append(w.asked, r.URL.Query().Get("job"))
+			io.WriteString(rw, `{"job":`+w.jobs[r.URL.Query().Get("job")]+`}`)
 		case r.URL.Path == "/status" && r.URL.Query().Get("job") != "":
 			rw.WriteHeader(http.StatusNotFound)
 			io.WriteString(rw, `{"error":{"code":"job_not_found","message":"no job with that id"}}`)
@@ -213,5 +221,95 @@ func TestSongkeyTokenIsNotCarriedToAnotherHost(t *testing.T) {
 	r := w.s.SaveSongkey(songkeyInput{URL: "https://elsewhere.example", Force: true})
 	if r.Error != "" || r.HasToken {
 		t.Fatalf("a new host must not get the old token: %+v", r)
+	}
+}
+
+// setJobs replaces the extra jobs and forgets what was asked so far.
+func (w *skWorld) setJobs(jobs map[string]string) {
+	w.mu.Lock()
+	w.jobs, w.asked = jobs, nil
+	w.mu.Unlock()
+}
+
+func states(r skJobsResult) string {
+	var out []string
+	for _, j := range r.Jobs {
+		out = append(out, j.ID+"="+j.State)
+	}
+	return strings.Join(out, " ")
+}
+
+const skList = "https://youtube.com/playlist?list=PL1"
+
+func TestSongkeyPlaylistIsReplacedByItsSongsUntilTheyAreFiled(t *testing.T) {
+	w := newSkWorld(t)
+	if info := w.s.SyncLibrary(); info.Error != "" {
+		t.Fatal(info.Error)
+	}
+	if r := w.s.SongkeyAdd(skList); r.Error != "" || r.Job == nil || r.Job.ID != "p1" {
+		t.Fatalf("add: %+v", r)
+	}
+	// "have" was skipped by songkey: it is in the library, so it gets no row.
+	w.setJobs(map[string]string{"p1": `{"id":"p1","state":"expanded","title":"Album","songs":[
+		{"id":"a","state":"queued","title":"A","batch":"p1"},
+		{"id":"b","state":"received","title":"B","batch":"p1"},
+		{"id":"have","state":"duplicate","title":"H","batch":"p1"}]}`})
+	if j := w.s.SongkeyJobs(); j.Error != "" || states(j) != "a=queued b=received" || len(j.Filed) != 0 {
+		t.Fatalf("expanded: %+v", j)
+	}
+	// One request follows every song of the playlist.
+	w.setJobs(map[string]string{"p1": `{"id":"p1","state":"expanded","title":"Album","songs":[
+		{"id":"a","state":"filed","title":"A","artist":"X","batch":"p1"},
+		{"id":"b","state":"failed","title":"B","reason":"gone","batch":"p1"}]}`})
+	w.set("received", true)
+	j := w.s.SongkeyJobs()
+	if j.Error != "" || states(j) != "b=failed" || j.Jobs[0].Reason != "gone" || len(j.Filed) != 1 || j.Filed[0] != "X - A" || !j.Refreshed {
+		t.Fatalf("filed: %+v", j)
+	}
+	if len(w.asked) != 1 {
+		t.Fatalf("the playlist must be asked once, got %v", w.asked)
+	}
+}
+
+func TestSongkeyPlaylistWithNothingNewSaysSoAndCanBeDismissed(t *testing.T) {
+	w := newSkWorld(t)
+	w.s.SongkeyAdd(skList)
+	w.setJobs(map[string]string{"p1": `{"id":"p1","state":"expanded","title":"Album","reason":"1 songs found downloading: 0 already had: 1",
+		"songs":[{"id":"have","state":"duplicate","title":"H","batch":"p1"}]}`})
+	if j := w.s.SongkeyJobs(); states(j) != "p1=expanded" || j.Jobs[0].Reason == "" {
+		t.Fatalf("got %+v", j)
+	}
+	if w.s.SongkeyJobs(); len(w.asked) != 1 {
+		t.Fatalf("expanded is final, it must not be asked again: %v", w.asked)
+	}
+	if j := w.s.SongkeyDismiss("p1"); len(j.Jobs) != 0 {
+		t.Fatalf("dismissed: %+v", j)
+	}
+}
+
+func TestSongkeyRetryingIsStillFollowedAndSaysWhen(t *testing.T) {
+	w := newSkWorld(t)
+	w.s.SongkeyAdd(skList)
+	// The songs of a playlist come with a zero next_try; the job itself has it.
+	const at = "2999-01-01T10:00:00Z"
+	w.setJobs(map[string]string{
+		"p1": `{"id":"p1","state":"expanded","songs":[{"id":"a","state":"retrying","title":"A","reason":"boom","next_try":"0001-01-01T00:00:00Z"}]}`,
+		"a":  `{"id":"a","state":"retrying","title":"A","reason":"boom","next_try":"` + at + `"}`,
+	})
+	for i := 0; i < 2; i++ {
+		if j := w.s.SongkeyJobs(); states(j) != "a=retrying" || j.Jobs[0].NextTry != at || j.Jobs[0].Reason != "boom" {
+			t.Fatalf("pass %d: %+v", i, j)
+		}
+	}
+	if got := strings.Join(w.asked, " "); got != "p1 a p1" {
+		t.Fatalf("a known time must not be asked again: %s", got)
+	}
+}
+
+func TestSongkeySavedURLDropsTheEndpoint(t *testing.T) {
+	w := newSkWorld(t)
+	base := w.s.GetSongkey().URL
+	if r := w.s.SaveSongkey(songkeyInput{URL: base + "/add"}); r.Error != "" || r.URL != base {
+		t.Fatalf("got %+v, want %s", r, base)
 	}
 }

@@ -147,9 +147,42 @@ func TestJobAndStatus(t *testing.T) {
 }
 
 func TestTerminalStates(t *testing.T) {
-	for st, want := range map[string]bool{StateReceived: false, StateQueued: false, StateDownloaded: false, StateFiled: true, StateFailed: true, StateDuplicate: true} {
+	for st, want := range map[string]bool{StateReceived: false, StateQueued: false, StateDownloaded: false, "retrying": false, StateFiled: true, StateFailed: true, StateDuplicate: true, "expanded": true} {
 		if (Job{State: st}).Terminal() != want {
 			t.Errorf("%s: want terminal=%v", st, want)
 		}
+	}
+}
+
+// People paste the address they use on the phone, which ends in /add.
+func TestBaseURLDropsTheEndpoint(t *testing.T) {
+	for in, want := range map[string]string{
+		"http://sk.example":                        "http://sk.example",
+		" https://sk.example/ ":                    "https://sk.example",
+		"http://sk.example/add":                    "http://sk.example",
+		"http://sk.example/add/":                   "http://sk.example",
+		"http://sk.example:8090/add?url=x&token=y": "http://sk.example:8090",
+		"http://sk.example/status":                 "http://sk.example",
+		"http://sk.example/music/add":              "http://sk.example/music",
+		"http://sk.example/madd":                   "http://sk.example/madd",
+		"":                                         "",
+	} {
+		if got := BaseURL(in); got != want {
+			t.Errorf("BaseURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// Settings saved before this rule existed must work too.
+	if c := New("http://sk.example/add", "t"); c.base != "http://sk.example" {
+		t.Errorf("New kept %q", c.base)
+	}
+}
+
+func TestJobOfAPlaylistCarriesItsSongs(t *testing.T) {
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"job":{"id":"p1","state":"expanded","title":"Album","songs":[{"id":"a","state":"retrying","title":"A","next_try":"2026-12-16T22:40:15Z"}]}}`)
+	})
+	j, err := c.Job(context.Background(), "p1")
+	if err != nil || len(j.Songs) != 1 || j.Songs[0].NextTry != "2026-12-16T22:40:15Z" {
+		t.Fatalf("got %+v %v", j, err)
 	}
 }

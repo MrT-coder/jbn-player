@@ -124,8 +124,16 @@ function useSk() {
   useEffect(() => { const f = () => set((n) => n + 1); SK.subs.add(f); return () => SK.subs.delete(f); }, []);
   return SK;
 }
-const SK_DONE = new Set(['filed', 'failed', 'duplicate']);
-const SK_LABEL = { received: 'Checking', queued: 'Downloading', downloaded: 'Adding to playlist', failed: 'Failed', duplicate: 'Already in library' };
+const SK_DONE = new Set(['filed', 'failed', 'duplicate', 'expanded']);
+const SK_LABEL = { received: 'Checking', queued: 'Downloading', downloaded: 'Adding to playlist', failed: 'Failed', duplicate: 'Already in library', expanded: 'Nothing new' };
+// A retrying job waits from minutes to a day: say when instead of spinning.
+function skLabel(j) {
+  if (j.state !== 'retrying') return SK_LABEL[j.state] || j.state;
+  const at = new Date(j.nextTry || NaN);
+  if (!(at > Date.now())) return 'Retrying soon';
+  const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return 'Retrying ' + (at.toDateString() === new Date().toDateString() ? 'at ' : at.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ', ') + time;
+}
 function skTake(r) {
   SK.jobs = r.jobs || [];
   if (r.filed && r.filed.length) {
@@ -134,7 +142,8 @@ function skTake(r) {
   }
   skNotify();
   clearTimeout(SK.timer);
-  if (SK.jobs.some((j) => !SK_DONE.has(j.state))) SK.timer = setTimeout(skPoll, 4000);
+  const open = SK.jobs.filter((j) => !SK_DONE.has(j.state));
+  if (open.length) SK.timer = setTimeout(skPoll, open.every((j) => j.state === 'retrying') ? 60000 : 4000);
 }
 async function skPoll() { skTake(await window.songkeyJobs()); }
 async function skLoad() {
@@ -171,8 +180,8 @@ function SongkeyAdd({ toast }) {
       <div class="skjob" key=${j.id}>
         <div class="grow"><div class="row-title">${j.title || j.id}</div>
           <div class="sub">${[j.artist, j.reason].filter(Boolean).join(' · ')}</div></div>
-        <span class=${'skstate ' + j.state}>${SK_DONE.has(j.state) ? '' : html`<span class="ico spin"><${Icon} name="sync" size=${12} /></span>`}${SK_LABEL[j.state] || j.state}</span>
-        ${SK_DONE.has(j.state) ? html`<${IconBtn} name="close" title="Dismiss" cls="sm" size=${14} onClick=${async () => skTake(await window.songkeyDismiss(j.id))} />` : ''}
+        <span class=${'skstate ' + j.state}>${SK_DONE.has(j.state) || j.state === 'retrying' ? '' : html`<span class="ico spin"><${Icon} name="sync" size=${12} /></span>`}${skLabel(j)}</span>
+        ${SK_DONE.has(j.state) || j.state === 'retrying' ? html`<${IconBtn} name="close" title="Dismiss" cls="sm" size=${14} onClick=${async () => skTake(await window.songkeyDismiss(j.id))} />` : ''}
       </div>`)}</div>` : ''}
   </div>`;
 }

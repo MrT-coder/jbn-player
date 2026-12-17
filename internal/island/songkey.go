@@ -37,6 +37,11 @@ type skJobView struct {
 	Title  string `json:"title"`
 	Artist string `json:"artist"`
 	Reason string `json:"reason"`
+	// NextTry says when a retrying job is tried again (RFC 3339).
+	NextTry string `json:"nextTry,omitempty"`
+	// Batch is the playlist job this song came with: asking about it once
+	// answers for all its songs.
+	Batch string `json:"batch,omitempty"`
 }
 
 type skAddResult struct {
@@ -47,14 +52,14 @@ type skAddResult struct {
 }
 
 type skJobsResult struct {
-	Jobs      []skJobView `json:"jobs"`      // followed jobs: in progress, failed or duplicate
+	Jobs      []skJobView `json:"jobs"`      // followed jobs: in progress, or finished but not dismissed
 	Filed     []string    `json:"filed"`     // songs that reached the playlist in this call
 	Refreshed bool        `json:"refreshed"` // the library playlist was re-read
 	Error     string      `json:"error"`
 }
 
 func skView(d store.Data) songkeyView {
-	return songkeyView{URL: d.Songkey.URL, HasToken: d.Songkey.Token != "", Configured: d.Songkey.Configured()}
+	return songkeyView{URL: songkey.BaseURL(d.Songkey.URL), HasToken: d.Songkey.Token != "", Configured: d.Songkey.Configured()}
 }
 
 // GetSongkey returns the songkey settings (never the token itself).
@@ -71,7 +76,7 @@ func (s *service) GetSongkey() songkeyView {
 // SaveSongkey stores the songkey URL and token. An empty URL removes songkey.
 // Unless forced, the settings are tried first, so a typo shows up right away.
 func (s *service) SaveSongkey(in songkeyInput) songkeyView {
-	in.URL = strings.TrimRight(strings.TrimSpace(in.URL), "/")
+	in.URL = songkey.BaseURL(in.URL)
 	in.Token = strings.TrimSpace(in.Token)
 	if in.URL != "" {
 		u, err := url.Parse(in.URL)
@@ -133,7 +138,7 @@ func (s *service) songkeyClient() (*songkey.Client, error) {
 }
 
 func jobView(j songkey.Job) skJobView {
-	return skJobView{ID: j.ID, State: j.State, Title: j.Title, Artist: j.Artist, Reason: j.Reason}
+	return skJobView{ID: j.ID, State: j.State, Title: j.Title, Artist: j.Artist, Reason: j.Reason, NextTry: j.NextTry}
 }
 
 // SongkeyAdd sends a link to songkey. A song it starts working on is followed
@@ -177,7 +182,8 @@ func (s *service) SongkeyAdd(link string) skAddResult {
 // SongkeyJobs asks songkey about every followed job still in progress. A job
 // that reached the playlist leaves the list (it is reported once in Filed) and
 // the library playlist is re-read so the song shows up at once. Failed and
-// duplicate jobs stay, with their reason, until dismissed.
+// duplicate jobs stay, with their reason, until dismissed. A playlist is
+// replaced by its songs as soon as songkey has read it.
 func (s *service) SongkeyJobs() skJobsResult {
 	s.skJobsMu.Lock()
 	defer s.skJobsMu.Unlock()
@@ -198,12 +204,17 @@ func (s *service) SongkeyJobs() skJobsResult {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	followed := map[string]bool{}
+	for _, j := range jobs {
+		followed[j.ID] = true
+	}
+	ask := skAsker(ctx, c)
 	for _, j := range jobs {
 		if (songkey.Job{State: j.State}).Terminal() {
 			out.Jobs = append(out.Jobs, j)
 			continue
 		}
-		fresh, err := c.Job(ctx, j.ID)
+		fresh, err := ask(j)
 		switch {
 		case songkey.IsCode(err, "job_not_found"):
 			j.State, j.Reason = songkey.StateFailed, "songkey no longer knows this job"
@@ -212,8 +223,39 @@ func (s *service) SongkeyJobs() skJobsResult {
 		case fresh.State == songkey.StateFiled:
 			out.Filed = append(out.Filed, displayName(fresh))
 			continue
+		case fresh.State == songkey.StateExpanded:
+			anyNew := false
+			for _, song := range fresh.Songs {
+				if song.State == songkey.StateDuplicate { // skipped: already in the library
+					continue
+				}
+				anyNew = true
+				if followed[song.ID] {
+					continue
+				}
+				followed[song.ID] = true
+				if song.State == songkey.StateFiled {
+					out.Filed = append(out.Filed, displayName(song))
+					continue
+				}
+				v := jobView(song)
+				if v.State == songkey.StateRetrying {
+					v.NextTry = "" // the list does not carry the real time, see skAsker
+					if s, err := c.Job(ctx, v.ID); err == nil {
+						v.NextTry = s.NextTry
+					}
+				}
+				v.Batch = j.ID
+				out.Jobs = append(out.Jobs, v)
+			}
+			if anyNew {
+				continue
+			}
+			j = jobView(fresh) // nothing to follow: its reason says why
 		default:
+			batch := j.Batch
 			j = jobView(fresh)
+			j.Batch = batch
 		}
 		out.Jobs = append(out.Jobs, j)
 	}
@@ -228,7 +270,47 @@ func (s *service) SongkeyJobs() skJobsResult {
 	return out
 }
 
-// SongkeyDismiss stops showing a finished (failed or duplicate) job.
+// skAsker returns a function that gets the current state of a followed job.
+// The songs of one playlist are answered by a single request: songkey runs on
+// weak hardware and a playlist can hold hundreds of songs.
+func skAsker(ctx context.Context, c *songkey.Client) func(skJobView) (songkey.Job, error) {
+	type reply struct {
+		songs map[string]songkey.Job
+		err   error
+	}
+	batches := map[string]reply{}
+	return func(j skJobView) (songkey.Job, error) {
+		if j.Batch == "" {
+			return c.Job(ctx, j.ID)
+		}
+		b, asked := batches[j.Batch]
+		if !asked {
+			p, err := c.Job(ctx, j.Batch)
+			b = reply{songs: map[string]songkey.Job{}, err: err}
+			for _, song := range p.Songs {
+				b.songs[song.ID] = song
+			}
+			batches[j.Batch] = b
+		}
+		if b.err != nil && !songkey.IsCode(b.err, "job_not_found") {
+			return songkey.Job{}, b.err
+		}
+		song, ok := b.songs[j.ID]
+		if !ok {
+			return c.Job(ctx, j.ID)
+		}
+		if song.State == songkey.StateRetrying {
+			// The list does not carry the real time; only the song itself does.
+			if at, err := time.Parse(time.RFC3339, j.NextTry); err != nil || !at.After(time.Now()) {
+				return c.Job(ctx, j.ID)
+			}
+			song.NextTry = j.NextTry
+		}
+		return song, nil
+	}
+}
+
+// SongkeyDismiss stops showing a job. One still in progress goes on in songkey.
 func (s *service) SongkeyDismiss(id string) skJobsResult {
 	s.skJobsMu.Lock()
 	defer s.skJobsMu.Unlock()

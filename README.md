@@ -45,8 +45,10 @@ or a browser tab you have to keep open. jbn-player takes a different approach:
   mode; only fetches what is not stored yet; custom offline folder
 - Add music from YouTube through [songkey](https://github.com/MrT-coder/songkey):
   paste a link in Playlists and follow it until the song reaches your library
-  playlist (set the songkey URL and API token in Settings; the token is stored
-  encrypted and never reaches the window's web page)
+  playlist; a YouTube playlist is followed song by song, and a download that
+  failed shows when it is tried again (set the songkey URL and API token in
+  Settings; the token is stored encrypted and never reaches the window's web
+  page)
 - A global keyboard shortcut (Ctrl+Alt+J by default) opens and closes the
   popup from anywhere, even inside a game; change it or turn it off in
   Settings > Shortcut, which refuses a combination another application already
