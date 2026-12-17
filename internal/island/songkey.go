@@ -349,7 +349,7 @@ func (s *service) SongkeyJobs() skJobsResult {
 type skDownloads struct {
 	Active []skJobView `json:"active"` // everything in progress, whoever asked for it
 	Failed []skJobView `json:"failed"` // requested and never arrived
-	Recent []skJobView `json:"recent"` // the last finished ones
+	Recent []skJobView `json:"recent"` // finished in the last day
 	// CanClear: this songkey can empty MeTube's list.
 	CanClear bool   `json:"canClear"`
 	Error    string `json:"error"`
@@ -359,6 +359,18 @@ func jobViews(jobs []songkey.Job) []skJobView {
 	out := make([]skJobView, len(jobs))
 	for i, j := range jobs {
 		out[i] = jobView(j)
+	}
+	return out
+}
+
+// recentJobs keeps what finished in the last day: songkey always sends its 20
+// latest, which can go back weeks.
+func recentJobs(jobs []songkey.Job, now time.Time) []songkey.Job {
+	var out []songkey.Job
+	for _, j := range jobs {
+		if at, err := time.Parse(time.RFC3339, j.Updated); err == nil && now.Sub(at) <= 24*time.Hour {
+			out = append(out, j)
+		}
 	}
 	return out
 }
@@ -376,7 +388,7 @@ func (s *service) SongkeyDownloads() skDownloads {
 	if err != nil {
 		return skDownloads{Error: err.Error()}
 	}
-	out := skDownloads{Active: jobViews(st.Active), Recent: jobViews(st.Recent), CanClear: st.Has(songkey.FeatureMeTubeClear)}
+	out := skDownloads{Active: jobViews(st.Active), Recent: jobViews(recentJobs(st.Recent, time.Now())), CanClear: st.Has(songkey.FeatureMeTubeClear)}
 	failed, err := c.Failed(ctx)
 	if err != nil {
 		out.Error = err.Error()

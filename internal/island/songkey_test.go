@@ -9,6 +9,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"jbnplayer/internal/songkey"
 )
 
 // skWorld is a fake Navidrome plus a fake songkey whose job "j1" moves
@@ -97,7 +100,7 @@ func newSkWorld(t *testing.T) *skWorld {
 			rw.WriteHeader(http.StatusNotFound)
 			io.WriteString(rw, `{"error":{"code":"job_not_found","message":"no job with that id"}}`)
 		case r.URL.Path == "/status":
-			io.WriteString(rw, `{"playlist":{"id":"pl-all","name":"DETODO"},"indexed":1,"active":[{"id":"x1","state":"queued","title":"X"}],"recent":[{"id":"x2","state":"filed","title":"Y"}]`)
+			io.WriteString(rw, `{"playlist":{"id":"pl-all","name":"DETODO"},"indexed":1,"active":[{"id":"x1","state":"queued","title":"X"}],"recent":[{"id":"x2","state":"filed","title":"Y","updated":"`+time.Now().Format(time.RFC3339)+`"},{"id":"x3","state":"filed","title":"Z","updated":"2020-01-01T00:00:00Z"}]`)
 			if w.targets {
 				io.WriteString(rw, `,"features":["target","metube_clear"]`)
 			}
@@ -450,5 +453,18 @@ func TestSongkeyClearMeTube(t *testing.T) {
 	}
 	if r := w.s.SongkeyClear("all"); r.Error != "MeTube does not answer" {
 		t.Fatalf("got %+v", r)
+	}
+}
+
+func TestRecentJobsLeavesOldOnesOut(t *testing.T) {
+	now := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	got := recentJobs([]songkey.Job{
+		{ID: "today", Updated: "2026-12-17T09:00:00Z"},
+		{ID: "yesterday", Updated: "2026-12-16T05:30:00-05:00"}, // 23.5 h ago
+		{ID: "old", Updated: "2026-12-16T09:59:00Z"},
+		{ID: "undated"},
+	}, now)
+	if len(got) != 2 || got[0].ID != "today" || got[1].ID != "yesterday" {
+		t.Fatalf("got %+v", got)
 	}
 }

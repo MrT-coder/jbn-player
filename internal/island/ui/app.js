@@ -218,11 +218,11 @@ function Downloads({ toast }) {
   return html`<main>
     <${SongkeyAdd} toast=${toast} list=${false} />
     ${d && d.error ? html`<div class="banner">${d.error}</div>` : ''}
-    ${d && !d.error && !d.active.length && !failed.length && !recent.length ? html`<div class="empty">No downloads yet.</div>` : ''}
+    ${d && !d.error && !d.active.length && !failed.length && !recent.length ? html`<div class="empty">Nothing downloading right now.</div>` : ''}
     ${d ? html`<div class="skcols">
       ${list('In progress', d.active)}
       ${list('Failed', failed, html`<button class="sm" disabled=${busy} onClick=${() => retry('')}>Retry all</button>`)}
-      ${list('Finished', recent)}
+      ${list('Finished in the last 24 h', recent)}
     </div>` : ''}
     ${d && d.canClear ? html`<section class="card sk">
       <h2>MeTube list</h2>
