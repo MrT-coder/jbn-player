@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -39,6 +40,8 @@ type skJobView struct {
 	Reason string `json:"reason"`
 	// NextTry says when a retrying job is tried again (RFC 3339).
 	NextTry string `json:"nextTry,omitempty"`
+	// Target names the playlists it also goes to.
+	Target string `json:"target,omitempty"`
 	// Batch is the playlist job this song came with: asking about it once
 	// answers for all its songs.
 	Batch string `json:"batch,omitempty"`
@@ -48,7 +51,14 @@ type skAddResult struct {
 	Result  string     `json:"result"`
 	Message string     `json:"message"`
 	Job     *skJobView `json:"job,omitempty"`
-	Error   string     `json:"error"`
+	// Refreshed: the chosen playlist took a song right away and was re-read.
+	Refreshed bool   `json:"refreshed"`
+	Error     string `json:"error"`
+}
+
+type skPlaylists struct {
+	Items []songkey.TargetPlaylist `json:"items"` // empty: songkey cannot choose one
+	Error string                   `json:"error"`
 }
 
 type skJobsResult struct {
@@ -138,12 +148,52 @@ func (s *service) songkeyClient() (*songkey.Client, error) {
 }
 
 func jobView(j songkey.Job) skJobView {
-	return skJobView{ID: j.ID, State: j.State, Title: j.Title, Artist: j.Artist, Reason: j.Reason, NextTry: j.NextTry}
+	var targets []string
+	for _, t := range j.Targets {
+		targets = append(targets, t.Name)
+	}
+	return skJobView{ID: j.ID, State: j.State, Title: j.Title, Artist: j.Artist, Reason: j.Reason, NextTry: j.NextTry, Target: strings.Join(targets, ", ")}
+}
+
+// missed says which targets of a filed song could not take it, or "".
+func missed(j songkey.Job) string {
+	var out []string
+	for _, t := range j.Targets {
+		if t.State == songkey.TargetFailed {
+			out = append(out, strings.TrimSuffix("not added to "+t.Name+": "+t.Reason, ": "))
+		}
+	}
+	return strings.Join(out, "; ")
+}
+
+// SongkeyPlaylists lists the playlists a link can also be filed into. The list
+// comes from songkey, not Navidrome: only it knows which ones it can edit.
+func (s *service) SongkeyPlaylists() skPlaylists {
+	out := skPlaylists{Items: []songkey.TargetPlaylist{}}
+	c, err := s.songkeyClient()
+	if err != nil {
+		out.Error = err.Error()
+		return out
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	items, err := c.Playlists(ctx)
+	var e *songkey.Error
+	switch {
+	case errors.As(err, &e) && e.Status == http.StatusNotFound:
+		// a songkey that does not have this yet
+	case err != nil:
+		out.Error = err.Error()
+	default:
+		out.Items = append(out.Items, items...)
+	}
+	return out
 }
 
 // SongkeyAdd sends a link to songkey. A song it starts working on is followed
-// (see SongkeyJobs). "already have it" is an answer, not an error.
-func (s *service) SongkeyAdd(link string) skAddResult {
+// (see SongkeyJobs). "already have it" is an answer, not an error. target is a
+// playlist from SongkeyPlaylists the songs go to as well, or empty.
+func (s *service) SongkeyAdd(link, target string) skAddResult {
 	link = strings.TrimSpace(link)
 	if link == "" {
 		return skAddResult{Error: "paste a YouTube link first"}
@@ -154,11 +204,24 @@ func (s *service) SongkeyAdd(link string) skAddResult {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	r, err := c.Add(ctx, link)
+	r, err := c.Add(ctx, link, target)
 	if err != nil {
 		return skAddResult{Error: err.Error()}
 	}
 	out := skAddResult{Result: r.Result, Message: r.Message}
+	if t := r.Target; t != nil {
+		switch t.State {
+		case songkey.TargetAdded:
+			out.Message += "\nAdded to " + t.Name
+			if err := s.refreshSongkeyPlaylists(ctx, c, *t); err == nil {
+				out.Refreshed = true
+			}
+		case songkey.TargetThere:
+			out.Message += "\nAlready in " + t.Name
+		case songkey.TargetFailed:
+			out.Message += "\n" + missed(songkey.Job{Targets: []songkey.Target{*t}})
+		}
+	}
 	if r.Job != nil {
 		v := jobView(*r.Job)
 		out.Job = &v
@@ -204,6 +267,18 @@ func (s *service) SongkeyJobs() skJobsResult {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	var changed []songkey.Target // playlists that took a song
+	// filed reports a song that reached the library. It leaves the list,
+	// unless a playlist it was also meant for did not take it.
+	filed := func(song songkey.Job) {
+		out.Filed = append(out.Filed, displayName(song))
+		changed = append(changed, song.Targets...)
+		if why := missed(song); why != "" {
+			v := jobView(song)
+			v.Reason = why
+			out.Jobs = append(out.Jobs, v)
+		}
+	}
 	followed := map[string]bool{}
 	for _, j := range jobs {
 		followed[j.ID] = true
@@ -221,12 +296,13 @@ func (s *service) SongkeyJobs() skJobsResult {
 		case err != nil:
 			out.Error = err.Error() // keep it as it was, try again on the next call
 		case fresh.State == songkey.StateFiled:
-			out.Filed = append(out.Filed, displayName(fresh))
+			filed(fresh)
 			continue
 		case fresh.State == songkey.StateExpanded:
 			anyNew := false
 			for _, song := range fresh.Songs {
 				if song.State == songkey.StateDuplicate { // skipped: already in the library
+					changed = append(changed, song.Targets...) // but it may have joined its target
 					continue
 				}
 				anyNew = true
@@ -235,7 +311,7 @@ func (s *service) SongkeyJobs() skJobsResult {
 				}
 				followed[song.ID] = true
 				if song.State == songkey.StateFiled {
-					out.Filed = append(out.Filed, displayName(song))
+					filed(song)
 					continue
 				}
 				v := jobView(song)
@@ -260,8 +336,8 @@ func (s *service) SongkeyJobs() skJobsResult {
 		out.Jobs = append(out.Jobs, j)
 	}
 	s.saveSkJobs(out.Jobs)
-	if len(out.Filed) > 0 {
-		if err := s.refreshSongkeyPlaylist(ctx, c); err != nil && out.Error == "" {
+	if len(out.Filed) > 0 || anyAdded(changed) {
+		if err := s.refreshSongkeyPlaylists(ctx, c, changed...); err != nil && out.Error == "" {
 			out.Error = "added, but the playlist could not be refreshed: " + err.Error()
 		} else if err == nil {
 			out.Refreshed = true
@@ -407,9 +483,19 @@ func displayName(j songkey.Job) string {
 	return j.Artist + " - " + j.Title
 }
 
-// refreshSongkeyPlaylist re-reads songkey's library playlist into the local
-// copy. Without a local copy there is nothing to refresh.
-func (s *service) refreshSongkeyPlaylist(ctx context.Context, c *songkey.Client) error {
+func anyAdded(targets []songkey.Target) bool {
+	for _, t := range targets {
+		if t.State == songkey.TargetAdded {
+			return true
+		}
+	}
+	return false
+}
+
+// refreshSongkeyPlaylists re-reads songkey's library playlist, and the targets
+// that took a song, into the local copy. Without a local copy there is nothing
+// to refresh.
+func (s *service) refreshSongkeyPlaylists(ctx context.Context, c *songkey.Client, targets ...songkey.Target) error {
 	st, err := c.Status(ctx)
 	if err != nil {
 		return err
@@ -429,9 +515,22 @@ func (s *service) refreshSongkeyPlaylist(ctx context.Context, c *songkey.Client)
 	}
 	// The server is asked without holding syncMu (lists and search keep
 	// working); RefreshPlaylist never changes lib, it builds a new copy.
-	n, err := lib.RefreshPlaylist(ctx, subsonic.New(sv.URL, sv.User, sv.Password), st.Playlist.ID, st.Playlist.Name)
+	nav := subsonic.New(sv.URL, sv.User, sv.Password)
+	n, err := lib.RefreshPlaylist(ctx, nav, st.Playlist.ID, st.Playlist.Name)
 	if err != nil {
 		return err
+	}
+	done := map[string]bool{st.Playlist.ID: true}
+	for _, t := range targets {
+		if t.State != songkey.TargetAdded || done[t.ID] {
+			continue
+		}
+		done[t.ID] = true
+		// songkey may use another Navidrome user, whose playlists this one
+		// cannot read: the library is up to date all the same.
+		if more, err := n.RefreshPlaylist(ctx, nav, t.ID, t.Name); err == nil {
+			n = more
+		}
 	}
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()

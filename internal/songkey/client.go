@@ -42,16 +42,17 @@ const (
 
 // Job is one song, or one playlist request, songkey is working on.
 type Job struct {
-	ID      string `json:"id"`
-	State   string `json:"state"`
-	Title   string `json:"title"`
-	Artist  string `json:"artist"`
-	Reason  string `json:"reason,omitempty"`
-	URL     string `json:"url,omitempty"`
-	Updated string `json:"updated,omitempty"`
-	NextTry string `json:"next_try,omitempty"` // RFC 3339; not reliable inside Songs
-	Batch   string `json:"batch,omitempty"`    // the playlist job it came with
-	Songs   []Job  `json:"songs,omitempty"`    // only for a playlist asked by its id
+	ID      string   `json:"id"`
+	State   string   `json:"state"`
+	Title   string   `json:"title"`
+	Artist  string   `json:"artist"`
+	Reason  string   `json:"reason,omitempty"`
+	URL     string   `json:"url,omitempty"`
+	Updated string   `json:"updated,omitempty"`
+	NextTry string   `json:"next_try,omitempty"` // RFC 3339; not reliable inside Songs
+	Batch   string   `json:"batch,omitempty"`    // the playlist job it came with
+	Targets []Target `json:"targets,omitempty"`  // playlists asked for besides the library one
+	Songs   []Job    `json:"songs,omitempty"`    // only for a playlist asked by its id
 }
 
 // Terminal reports whether the job will not change any more.
@@ -61,6 +62,31 @@ func (j Job) Terminal() bool {
 		return true
 	}
 	return false
+}
+
+// States of a Target.
+const (
+	TargetPending = "pending"
+	TargetAdded   = "added"
+	TargetThere   = "already_there"
+	TargetFailed  = "failed"
+)
+
+// Target is an extra Navidrome playlist a song goes to.
+type Target struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// TargetPlaylist is a playlist songkey can add songs to. Default marks the
+// library playlist, which every song goes to anyway.
+type TargetPlaylist struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	SongCount int    `json:"song_count"`
+	Default   bool   `json:"default"`
 }
 
 // Playlist is a YouTube playlist (in /add) or the library playlist (in /status).
@@ -75,6 +101,7 @@ type AddResult struct {
 	Message  string    `json:"message"`
 	Job      *Job      `json:"job,omitempty"`
 	Playlist *Playlist `json:"playlist,omitempty"`
+	Target   *Target   `json:"target,omitempty"`
 }
 
 // Status is the reply of /status (without a job id).
@@ -129,9 +156,12 @@ func New(base, token string) *Client {
 }
 
 // Add sends a YouTube link (a song or a playlist). already_have comes back as
-// a result, not as an error.
-func (c *Client) Add(ctx context.Context, link string) (AddResult, error) {
+// a result, not as an error. target is the id of one of Playlists, or empty.
+func (c *Client) Add(ctx context.Context, link, target string) (AddResult, error) {
 	form := url.Values{"url": {link}, "format": {"json"}}
+	if target != "" {
+		form.Set("target", target)
+	}
 	var r AddResult
 	err := c.do(ctx, http.MethodPost, "/add", strings.NewReader(form.Encode()), &r, http.StatusConflict)
 	return r, err
@@ -151,6 +181,16 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 	var r Status
 	err := c.do(ctx, http.MethodGet, "/status?format=json", nil, &r)
 	return r, err
+}
+
+// Playlists returns the playlists a song can also be added to. An older songkey
+// answers with a 404 that is not JSON.
+func (c *Client) Playlists(ctx context.Context) ([]TargetPlaylist, error) {
+	var r struct {
+		Playlists []TargetPlaylist `json:"playlists"`
+	}
+	err := c.do(ctx, http.MethodGet, "/playlists?format=json", nil, &r)
+	return r.Playlists, err
 }
 
 // Failed returns the songs that were requested and never arrived.

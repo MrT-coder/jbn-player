@@ -119,7 +119,7 @@ const offItems = (ts) => ts.map((t) => ({ id: t.id, title: t.title }));
 // The Go side talks to songkey (the token never reaches this page). Followed
 // jobs are polled every few seconds while one is still in progress.
 
-const SK = { cfg: null, jobs: [], rev: 0, subs: new Set(), timer: 0, onFiled: null };
+const SK = { cfg: null, lists: [], target: '', jobs: [], rev: 0, subs: new Set(), timer: 0, onFiled: null };
 const skNotify = () => SK.subs.forEach((f) => f());
 function useSk() {
   const [, set] = useState(0);
@@ -151,7 +151,12 @@ async function skPoll() { skTake(await window.songkeyJobs()); }
 async function skLoad() {
   SK.cfg = await window.getSongkey();
   skNotify();
-  if (SK.cfg.configured) skPoll();
+  if (!SK.cfg.configured) return;
+  skPoll();
+  // Playlists a link can also go to; none with a songkey that cannot do it.
+  SK.lists = (await window.songkeyPlaylists()).items;
+  if (!SK.lists.some((p) => p.id === SK.target)) SK.target = '';
+  skNotify();
 }
 
 // One job: what it is, where it stands and what can be done about it.
@@ -159,7 +164,7 @@ const SkRow = ({ j, retry, dismiss }) => {
   const still = SK_DONE.has(j.state) || j.state === 'retrying';
   return html`<div class="skjob">
     <div class="grow"><div class="row-title">${j.title || j.id}</div>
-      <div class="sub" title=${j.reason || ''}>${[j.artist, j.reason].filter(Boolean).join(' · ')}</div></div>
+      <div class="sub" title=${j.reason || ''}>${[j.artist, j.target && '→ ' + j.target, j.reason].filter(Boolean).join(' · ')}</div></div>
     <span class=${'skstate ' + j.state}>${still ? '' : html`<span class="ico spin"><${Icon} name="sync" size=${12} /></span>`}${skLabel(j)}</span>
     ${retry && (j.state === 'failed' || j.state === 'retrying') ? html`<${IconBtn} name="sync" title="Retry now" cls="sm" size=${14} onClick=${retry} />` : ''}
     ${dismiss && still ? html`<${IconBtn} name="close" title="Dismiss" cls="sm" size=${14} onClick=${dismiss} />` : ''}
@@ -224,11 +229,12 @@ function SongkeyAdd({ toast, list = true }) {
     e.preventDefault();
     if (!link.trim() || busy) return;
     setBusy(true);
-    const r = await window.songkeyAdd(link.trim());
+    const r = await window.songkeyAdd(link.trim(), sk.target);
     setBusy(false);
     if (r.error) return setReply({ kind: 'err', text: r.error });
     setLink('');
     setReply({ kind: r.result === 'already_have' ? 'info' : 'ok', text: r.message });
+    if (r.refreshed) { SK.rev++; skNotify(); }
     if (r.job) skPoll();
   };
   return html`<div class="card sk">
@@ -237,6 +243,11 @@ function SongkeyAdd({ toast, list = true }) {
         aria-label="YouTube link" onInput=${(e) => setLink(e.target.value)} />
       <button type="submit" class="primary" disabled=${busy || !link.trim()}>${busy ? 'Sending…' : 'Add'}</button>
     </form>
+    ${sk.lists.some((p) => !p.default) ? html`<label class="sktarget"><span>Also add to</span>
+      <select value=${sk.target} onChange=${(e) => { SK.target = e.target.value; skNotify(); }}>
+        <option value="">${'Only ' + ((sk.lists.find((p) => p.default) || {}).name || 'the library playlist')}</option>
+        ${sk.lists.filter((p) => !p.default).map((p) => html`<option value=${p.id}>${p.name}</option>`)}
+      </select></label>` : ''}
     ${reply ? html`<div class=${'skmsg ' + reply.kind}>${reply.text}<button class="icon ghost sm" title="Hide" aria-label="Hide" onClick=${() => setReply(null)}><${Icon} name="close" size=${13} /></button></div>` : ''}
     ${list && sk.jobs.length ? html`<div class="skjobs">${sk.jobs.map((j) => html`<${SkRow} key=${j.id} j=${j}
       dismiss=${async () => skTake(await window.songkeyDismiss(j.id))} />`)}</div>` : ''}

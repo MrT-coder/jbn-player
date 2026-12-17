@@ -40,7 +40,7 @@ func TestAddQueuedSendsLinkAsJSONRequestAndReturnsTheJob(t *testing.T) {
 		w.WriteHeader(http.StatusAccepted)
 		io.WriteString(w, `{"result":"queued","message":"QUEUED\nTití","job":{"id":"3fa91c","state":"received","title":"Tití Me Preguntó","artist":""},"notify":true}`)
 	})
-	r, err := c.Add(context.Background(), "https://youtu.be/Cr8K88UcO5s")
+	r, err := c.Add(context.Background(), "https://youtu.be/Cr8K88UcO5s", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestAddAlreadyHaveIsAnOutcomeNotAnError(t *testing.T) {
 		w.WriteHeader(http.StatusConflict)
 		io.WriteString(w, `{"result":"already_have","message":"ALREADY HAVE IT","track":{"title":"Tití"}}`)
 	})
-	r, err := c.Add(context.Background(), "https://youtu.be/x")
+	r, err := c.Add(context.Background(), "https://youtu.be/x", "")
 	if err != nil || r.Result != ResultAlreadyHave || r.Message != "ALREADY HAVE IT" || r.Job != nil {
 		t.Fatalf("got %+v %v", r, err)
 	}
@@ -65,7 +65,7 @@ func TestAddPlaylistReceivedCarriesThePlaylist(t *testing.T) {
 		w.WriteHeader(http.StatusAccepted)
 		io.WriteString(w, `{"result":"playlist_received","message":"PLAYLIST RECEIVED","playlist":{"id":"PL1","name":"Un Verano"}}`)
 	})
-	r, err := c.Add(context.Background(), "https://youtube.com/playlist?list=PL1")
+	r, err := c.Add(context.Background(), "https://youtube.com/playlist?list=PL1", "")
 	if err != nil || r.Result != ResultPlaylistReceived || r.Playlist == nil || r.Playlist.Name != "Un Verano" {
 		t.Fatalf("got %+v %v", r, err)
 	}
@@ -76,7 +76,7 @@ func TestErrorsKeepTheirCodeAndMessage(t *testing.T) {
 		w.WriteHeader(http.StatusBadRequest)
 		io.WriteString(w, `{"error":{"code":"invalid_url","message":"could not read a YouTube video id from that link"}}`)
 	})
-	_, err := c.Add(context.Background(), "nope")
+	_, err := c.Add(context.Background(), "nope", "")
 	var e *Error
 	if !errors.As(err, &e) || e.Code != "invalid_url" || e.Status != 400 || err.Error() != "could not read a YouTube video id from that link" {
 		t.Fatalf("got %#v", err)
@@ -86,7 +86,7 @@ func TestErrorsKeepTheirCodeAndMessage(t *testing.T) {
 func TestWrongTokenIsUnauthorized(t *testing.T) {
 	c := fake(t, nil)
 	c.token = "bad"
-	_, err := c.Add(context.Background(), "https://youtu.be/x")
+	_, err := c.Add(context.Background(), "https://youtu.be/x", "")
 	var e *Error
 	if !errors.As(err, &e) || e.Code != "unauthorized" {
 		t.Fatalf("got %v", err)
@@ -111,7 +111,7 @@ func TestNonJSONReplyIsAReadableError(t *testing.T) {
 		w.WriteHeader(http.StatusBadGateway)
 		io.WriteString(w, "<html>Bad gateway</html>")
 	})
-	_, err := c.Add(context.Background(), "https://youtu.be/x")
+	_, err := c.Add(context.Background(), "https://youtu.be/x", "")
 	if err == nil || !strings.Contains(err.Error(), "502") {
 		t.Fatalf("got %v", err)
 	}
@@ -220,5 +220,30 @@ func TestFailedAndRetry(t *testing.T) {
 	want := "GET /failed job= all= json|POST /retry job=f1 all= json|POST /retry job= all=1 json|POST /retry job=busy all= json"
 	if got := strings.Join(asked, "|"); got != want {
 		t.Fatalf("asked %s", got)
+	}
+}
+
+func TestTargetPlaylists(t *testing.T) {
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/playlists" {
+			io.WriteString(w, `{"playlists":[{"id":"gym","name":"Gym","song_count":3,"default":false}]}`)
+			return
+		}
+		_ = r.ParseForm()
+		if _, sent := r.PostForm["target"]; sent != (r.PostForm.Get("url") == "with") {
+			t.Errorf("target sent=%v for %s", sent, r.PostForm.Get("url"))
+		}
+		io.WriteString(w, `{"result":"queued","target":{"id":"gym","name":"Gym","state":"pending"}}`)
+	})
+	p, err := c.Playlists(context.Background())
+	if err != nil || len(p) != 1 || p[0].Name != "Gym" || p[0].SongCount != 3 {
+		t.Fatalf("got %+v %v", p, err)
+	}
+	r, err := c.Add(context.Background(), "with", "gym")
+	if err != nil || r.Target == nil || r.Target.State != TargetPending {
+		t.Fatalf("got %+v %v", r, err)
+	}
+	if _, err = c.Add(context.Background(), "without", ""); err != nil {
+		t.Fatal(err)
 	}
 }

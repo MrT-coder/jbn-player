@@ -232,6 +232,8 @@ button.icon.on { color: var(--accent-hover); }
 .skstate.failed { color: var(--err); }
 .skstate.duplicate, .skstate.expanded, .skstate.retrying { color: var(--muted); }
 
+.sktarget { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.sktarget span { flex: none; } .sktarget select { padding: 6px 10px; font-size: 13px; }
 .card.sk h2 { margin: 0; } .card.sk h2 .sub { font-weight: 400; }
 .skjobs.all { max-height: none; }
 .skcols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 0 12px; align-items: start; }
