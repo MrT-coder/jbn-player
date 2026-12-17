@@ -279,6 +279,16 @@ func (s *service) SongkeyJobs() skJobsResult {
 			out.Jobs = append(out.Jobs, v)
 		}
 	}
+	// owned handles a song that was in the library all along. Only its targets
+	// matter: once they have it there is nothing left to tell.
+	owned := func(song songkey.Job) {
+		changed = append(changed, song.Targets...)
+		if why := missed(song); why != "" {
+			v := jobView(song)
+			v.Reason = why
+			out.Jobs = append(out.Jobs, v)
+		}
+	}
 	followed := map[string]bool{}
 	for _, j := range jobs {
 		followed[j.ID] = true
@@ -298,11 +308,17 @@ func (s *service) SongkeyJobs() skJobsResult {
 		case fresh.State == songkey.StateFiled:
 			filed(fresh)
 			continue
+		case fresh.State == songkey.StateDuplicate && len(fresh.Targets) > 0:
+			owned(fresh)
+			continue
 		case fresh.State == songkey.StateExpanded:
 			anyNew := false
 			for _, song := range fresh.Songs {
 				if song.State == songkey.StateDuplicate { // skipped: already in the library
-					changed = append(changed, song.Targets...) // but it may have joined its target
+					if !followed[song.ID] {
+						followed[song.ID] = true
+						owned(song)
+					}
 					continue
 				}
 				anyNew = true

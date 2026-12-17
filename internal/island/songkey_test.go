@@ -484,3 +484,33 @@ func TestSongkeyFailedLeavesOutWhatTheLibraryHas(t *testing.T) {
 		t.Fatalf("got %+v %v", got, err)
 	}
 }
+
+// Songs of a playlist that were already owned are followed only until they
+// reach the chosen playlist.
+func TestSongkeyOwnedSongsLeaveOnceInTheirTarget(t *testing.T) {
+	w := newSkWorld(t)
+	if info := w.s.SyncLibrary(); info.Error != "" {
+		t.Fatal(info.Error)
+	}
+	w.s.SongkeyAdd(skList, "gym")
+	w.setJobs(map[string]string{"p1": `{"id":"p1","state":"expanded","songs":[
+		{"id":"a","state":"downloaded","title":"A","targets":[{"id":"gym","name":"Gym","state":"pending"}]},
+		{"id":"b","state":"downloaded","title":"B","targets":[{"id":"gym","name":"Gym","state":"pending"}]},
+		{"id":"c","state":"queued","title":"C"},
+		{"id":"d","state":"duplicate","title":"D","targets":[{"id":"gym","name":"Gym","state":"failed","reason":"gone"}]}]}`})
+	if j := w.s.SongkeyJobs(); states(j) != "a=downloaded b=downloaded c=queued d=duplicate" || j.Jobs[3].Reason != "not added to Gym: gone" {
+		t.Fatalf("expanded: %+v", j)
+	}
+	w.gymAsked = 0
+	w.setJobs(map[string]string{"p1": `{"id":"p1","state":"expanded","songs":[
+		{"id":"a","state":"duplicate","title":"A","reason":"owned","targets":[{"id":"gym","name":"Gym","state":"added"}]},
+		{"id":"b","state":"duplicate","title":"B","reason":"owned","targets":[{"id":"gym","name":"Gym","state":"failed","reason":"gone"}]},
+		{"id":"c","state":"duplicate","title":"C","reason":"owned"}]}`})
+	j := w.s.SongkeyJobs()
+	if states(j) != "b=duplicate c=duplicate d=duplicate" || j.Jobs[0].Reason != "not added to Gym: gone" || j.Jobs[1].Reason != "owned" {
+		t.Fatalf("done: %+v", j)
+	}
+	if len(j.Filed) != 0 || !j.Refreshed || w.gymAsked != 1 {
+		t.Fatalf("Gym must be re-read: %+v, read %d times", j, w.gymAsked)
+	}
+}
