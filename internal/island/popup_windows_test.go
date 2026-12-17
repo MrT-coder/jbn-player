@@ -30,3 +30,13 @@ func TestPlacePopupInATinyWorkAreaStaysAtTheTopLeftMargin(t *testing.T) {
 		t.Fatalf("tiny work area: got %d,%d", x, y)
 	}
 }
+
+func TestListedStyle(t *testing.T) {
+	const topmost, tool, app = 0x8, 0x80, 0x40000
+	if got := listedStyle(topmost|tool, true); got != topmost|app {
+		t.Errorf("wide: %#x", got)
+	}
+	if got := listedStyle(topmost|app, false); got != topmost|tool {
+		t.Errorf("compact: %#x", got)
+	}
+}

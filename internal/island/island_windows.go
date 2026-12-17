@@ -31,7 +31,7 @@ func Run() error {
 	// holding the data folder: retry for a few seconds before giving up.
 	sizes := loadWindowSizes()
 	size := sizes.Size()
-	unhook := placeAtCreation(size.W, size.H) // the window is born in its final place, no jump from the left
+	unhook := placeAtCreation(size.W, size.H, sizes.Wide) // the window is born in its final place, no jump from the left
 	var w webview2.WebView
 	for attempt := 0; attempt < 8 && w == nil; attempt++ {
 		if attempt > 0 {
@@ -75,6 +75,7 @@ func Run() error {
 					sizes.record(b.W, b.H)
 					if sizes.Wide != was {
 						moveTo(hwnd, b, sizes.Wide)
+						setListed(hwnd, sizes.Wide)
 					}
 				})
 			}()

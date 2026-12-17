@@ -360,8 +360,15 @@ func workArea(mon uintptr) box {
 func (p *popup) units(px int) int { return int(math.Round(float64(px) * p.scale)) }
 
 // applyMode makes a compact window behave like a tray popup and a wide one
-// like a normal window, which other windows may cover and the taskbar lists.
+// like a normal window, which other windows may cover and the taskbar and
+// Alt+Tab list. A utility window is in neither, but tiling window managers
+// (i3, sway...) float it instead of tiling it like an app.
 func (p *popup) applyMode() {
+	hint := int32(5) // GDK_WINDOW_TYPE_HINT_UTILITY
+	if p.sizes.Wide {
+		hint = 0 // GDK_WINDOW_TYPE_HINT_NORMAL
+	}
+	gtkWindowSetTypeHint(p.win, hint)
 	gtkWindowSetKeepAbove(p.win, !p.sizes.Wide)
 	gtkWindowSetSkipTaskbarHint(p.win, !p.sizes.Wide)
 	gtkWindowSetSkipPagerHint(p.win, !p.sizes.Wide)
@@ -487,9 +494,6 @@ func Run() error {
 	gtkWindowSetDecorated(p.win, false)
 	gtkWindowSetResizable(p.win, true)
 	gtkWidgetSetSizeRequest(p.win, int32(p.units(settings.MinWidth)), int32(p.units(settings.MinHeight)))
-	// A utility window: tiling window managers (i3, sway...) float it instead
-	// of tiling it like an app.
-	gtkWindowSetTypeHint(p.win, 5) // GDK_WINDOW_TYPE_HINT_UTILITY
 	p.applyMode()
 
 	bindings := svc.bindings()

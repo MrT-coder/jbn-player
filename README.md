@@ -63,6 +63,7 @@ or a browser tab you have to keep open. jbn-player takes a different approach:
 - Resizable window: drag any edge, or press Ctrl+E (or the corner button) to
   switch between a compact and a wide size; both are remembered. The compact
   one closes when you click elsewhere, the wide one stays until you close it
+  and shows up in Alt+Tab
 - Volume, output device selection and equalizer
 - Accent color and background tone
 - Multiple formats and gapless playback (through libmpv)

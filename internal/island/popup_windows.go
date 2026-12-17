@@ -26,6 +26,7 @@ var (
 	pGetWindowRect       = user32.NewProc("GetWindowRect")
 	pGetAsyncKeyState    = user32.NewProc("GetAsyncKeyState")
 	pGetSystemMetrics    = user32.NewProc("GetSystemMetrics")
+	pShowWindow          = user32.NewProc("ShowWindow")
 	pSetForegroundWindow = user32.NewProc("SetForegroundWindow")
 	pGetForegroundWindow = user32.NewProc("GetForegroundWindow")
 	pGetAncestor         = user32.NewProc("GetAncestor")
@@ -102,13 +103,11 @@ func workAreaAt(x, y int) rect {
 func stylePopup(hwnd uintptr, sizes *windowSizes) {
 	const (
 		wsPopup, wsVisible, wsClip = 0x80000000, 0x10000000, 0x06000000
-		exToolWindow, exTopmost    = 0x00000080, 0x00000008
 		swpFrameChanged, swpShow   = 0x0020, 0x0040
 	)
-	gwlStyle, gwlExStyle := -16, -20
+	gwlStyle := -16
 	pSetWindowLongPtr.Call(hwnd, uintptr(gwlStyle), wsPopup|wsVisible|wsClip)
-	ex, _, _ := pGetWindowLongPtr.Call(hwnd, uintptr(gwlExStyle))
-	pSetWindowLongPtr.Call(hwnd, uintptr(gwlExStyle), ex|exToolWindow|exTopmost)
+	setListed(hwnd, sizes.Wide)
 
 	// The monitor where the mouse is: that is where the user just clicked the tray icon.
 	cx, cy := CursorPos()
@@ -136,6 +135,32 @@ func zOrder(wide bool) uintptr {
 	return uintptr(top)
 }
 
+// listedStyle is the extended style of a window that the taskbar and Alt+Tab
+// show (a wide one) or leave out (a compact one, which is a tray popup).
+func listedStyle(ex uint32, listed bool) uint32 {
+	const toolWindow, appWindow = 0x00000080, 0x00040000
+	if listed {
+		return ex&^toolWindow | appWindow
+	}
+	return ex&^appWindow | toolWindow
+}
+
+// setListed applies listedStyle. The taskbar only notices while the window is
+// hidden, so it is hidden for an instant and gets the focus back.
+func setListed(hwnd uintptr, listed bool) {
+	const swHide, swShow = 0, 5
+	gwlExStyle := -20
+	old, _, _ := pGetWindowLongPtr.Call(hwnd, uintptr(gwlExStyle))
+	ex := listedStyle(uint32(old), listed)
+	if ex == uint32(old) {
+		return
+	}
+	pShowWindow.Call(hwnd, swHide)
+	pSetWindowLongPtr.Call(hwnd, uintptr(gwlExStyle), uintptr(ex))
+	pShowWindow.Call(hwnd, swShow)
+	pSetForegroundWindow.Call(hwnd)
+}
+
 func windowBox(hwnd uintptr) box {
 	var r rect
 	pGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
@@ -153,6 +178,7 @@ func toggleWide(hwnd uintptr, sizes *windowSizes) {
 	b := windowBox(hwnd)
 	s := sizes.toggle()
 	moveTo(hwnd, regrow(b, s.W, s.H, workAreaAt(b.X+b.W/2, b.Y+b.H/2).box()), sizes.Wide)
+	setListed(hwnd, sizes.Wide)
 }
 
 // resizeWindow follows the mouse while its main button is down. Windows only
@@ -294,11 +320,11 @@ type cbtCreateWnd struct {
 // thread changes the window's position, frame and background BEFORE it exists
 // on screen. Call the returned function once the window has been created.
 // The thread must stay locked to the same OS thread (see Run).
-func placeAtCreation(w, h int) (unhook func()) {
+func placeAtCreation(w, h int, wide bool) (unhook func()) {
 	const (
 		whCBT, hcbtCreateWnd                    = 5, 3
 		wsPopup, wsClipChildren, wsClipSiblings = 0x80000000, 0x02000000, 0x04000000
-		wsExToolWindow, wsExTopmost             = 0x00000080, 0x00000008
+		wsExTopmost                             = 0x00000008
 		gclpHbrBackground                       = ^uintptr(9) // -10
 		graphite                                = 0x001a1414  // #14141a as COLORREF: the UI's dark background
 	)
@@ -318,7 +344,10 @@ func placeAtCreation(w, h int) (unhook func()) {
 				cs.x, cs.y = int32(x), int32(y)
 				style := uint32(wsPopup | wsClipChildren | wsClipSiblings)
 				cs.style = int32(style) // same bits; WS_POPUP is the sign bit
-				cs.exStyle |= wsExToolWindow | wsExTopmost
+				cs.exStyle = listedStyle(cs.exStyle, wide)
+				if !wide {
+					cs.exStyle |= wsExTopmost
+				}
 				pSetClassLongPtr.Call(wParam, gclpHbrBackground, brush) // no white flash while WebView2 loads
 			}
 		}
