@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -455,9 +456,11 @@ func (s *service) SongkeyClear(what string) skClearResult {
 	return skClearResult{Cleared: r.Cleared, Kept: r.Kept}
 }
 
-// SongkeyRetry asks songkey to try a job again (every failed one when id is
-// empty) and follows the new jobs in place of the old ones.
-func (s *service) SongkeyRetry(id string) skJobsResult {
+// SongkeyRetry asks songkey to try these jobs again and follows the new ones in
+// place of the old. They go one by one: songkey's "retry everything" includes
+// failed songs that reached the library some other way (see missing), and
+// downloads most of them again without checking.
+func (s *service) SongkeyRetry(ids []string) skJobsResult {
 	s.skJobsMu.Lock()
 	defer s.skJobsMu.Unlock()
 	jobs := s.loadSkJobs()
@@ -467,21 +470,33 @@ func (s *service) SongkeyRetry(id string) skJobsResult {
 		out.Error = err.Error()
 		return out
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	started, err := c.Retry(ctx, id)
-	if err != nil {
-		out.Error = err.Error()
-		return out
+	var started []songkey.Job
+	gone := map[string]bool{} // rows the new jobs replace
+	failed := 0
+	for _, id := range ids {
+		if id == "" { // would mean everything
+			continue
+		}
+		js, err := c.Retry(ctx, id)
+		if err != nil {
+			failed++
+			out.Error = err.Error()
+			continue
+		}
+		gone[id] = true
+		for _, j := range js {
+			gone[j.ID] = true
+			started = append(started, j)
+		}
 	}
-	fresh := map[string]bool{}
-	for _, j := range started {
-		fresh[j.ID] = true
+	if failed > 0 && len(ids) > 1 {
+		out.Error = fmt.Sprintf("%d of %d could not be retried: %s", failed, len(ids), out.Error)
 	}
 	out.Jobs = out.Jobs[:0]
 	for _, j := range jobs {
-		replaced := j.ID == id || (id == "" && j.State == songkey.StateFailed)
-		if !replaced && !fresh[j.ID] {
+		if !gone[j.ID] {
 			out.Jobs = append(out.Jobs, j)
 		}
 	}

@@ -191,15 +191,14 @@ function Downloads({ toast }) {
   const followed = sk.jobs.map((j) => j.id + j.state).join();
   useEffect(() => { load(); }, [followed]);
   useEffect(() => () => { alive.current = false; clearTimeout(timer.current); }, []);
-  const retry = async (id) => {
+  const retry = async (ids) => {
     if (busy) return;
     setBusy(true);
-    const r = await window.songkeyRetry(id);
+    const r = await window.songkeyRetry(ids);
     setBusy(false);
-    if (r.error) return toast(r.error, 'err');
-    skTake(r);
+    skTake(r); // some may have started even if others could not
     load();
-    toast('Trying again');
+    toast(r.error || 'Trying again', r.error ? 'err' : 'ok');
   };
   const clear = async (what) => {
     if (busy) return;
@@ -211,7 +210,7 @@ function Downloads({ toast }) {
   };
   const list = (title, jobs, extra) => jobs.length ? html`<section class="card sk">
     <div class="row between"><h2>${title} <span class="sub">${jobs.length}</span></h2>${extra || ''}</div>
-    <div class="skjobs all">${jobs.map((j) => html`<${SkRow} key=${j.id} j=${j} retry=${() => retry(j.id)} />`)}</div>
+    <div class="skjobs all">${jobs.map((j) => html`<${SkRow} key=${j.id} j=${j} retry=${() => retry([j.id])} />`)}</div>
   </section>` : '';
   const failed = d ? d.failed : [];
   const recent = d ? d.recent.filter((j) => j.state !== 'failed') : []; // those are listed above
@@ -221,7 +220,7 @@ function Downloads({ toast }) {
     ${d && !d.error && !d.active.length && !failed.length && !recent.length ? html`<div class="empty">Nothing downloading right now.</div>` : ''}
     ${d ? html`<div class="skcols">
       ${list('In progress', d.active)}
-      ${list('Failed', failed, html`<button class="sm" disabled=${busy} onClick=${() => retry('')}>Retry all</button>`)}
+      ${list('Failed', failed, html`<button class="sm" disabled=${busy} onClick=${() => retry(failed.map((j) => j.id))}>Retry all</button>`)}
       ${list('Finished in the last 24 h', recent)}
     </div>` : ''}
     ${d && d.canClear ? html`<section class="card sk">

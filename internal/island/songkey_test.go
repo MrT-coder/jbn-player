@@ -125,9 +125,9 @@ func newSkWorld(t *testing.T) *skWorld {
 			case r.PostForm.Get("job") == "j1":
 				rw.WriteHeader(http.StatusAccepted)
 				io.WriteString(rw, `{"retrying":[{"id":"n1","state":"received","title":"T","batch":"p1"}]}`)
-			case r.PostForm.Get("all") == "1":
+			case r.PostForm.Get("job") == "f2":
 				rw.WriteHeader(http.StatusAccepted)
-				io.WriteString(rw, `{"retrying":[{"id":"n1","state":"received","title":"T"},{"id":"n2","state":"received","title":"U"}]}`)
+				io.WriteString(rw, `{"retrying":[{"id":"n2","state":"received","title":"U"}]}`)
 			default:
 				rw.WriteHeader(http.StatusConflict)
 				io.WriteString(rw, `{"error":{"code":"not_retryable","message":"only failed jobs can be retried"}}`)
@@ -371,24 +371,30 @@ func TestSongkeyRetryFollowsTheNewJobInsteadOfTheOldOne(t *testing.T) {
 	w.s.SongkeyAdd("https://youtu.be/Cr8K88UcO5s", "") // j1
 	w.set("failed", false)
 	w.s.SongkeyJobs()
-	if r := w.s.SongkeyRetry("nope"); r.Error != "only failed jobs can be retried" || states(r) != "j1=failed" {
+	if r := w.s.SongkeyRetry([]string{"nope"}); r.Error != "only failed jobs can be retried" || states(r) != "j1=failed" {
 		t.Fatalf("refused: %+v", r)
 	}
-	if r := w.s.SongkeyRetry("j1"); r.Error != "" || states(r) != "n1=received" || r.Jobs[0].Batch != "p1" {
+	if r := w.s.SongkeyRetry([]string{"j1"}); r.Error != "" || states(r) != "n1=received" || r.Jobs[0].Batch != "p1" {
 		t.Fatalf("retry: %+v", r)
-	}
-	if r := w.s.SongkeyRetry(""); r.Error != "" || states(r) != "n1=received n2=received" {
-		t.Fatalf("retry all: %+v", r)
 	}
 }
 
-func TestSongkeyRetryAllDropsTheFailedRows(t *testing.T) {
+// "Retry all" sends the songs on screen, never all=1: songkey would also
+// download again the ones that are in the library.
+func TestSongkeyRetrySeveralOneByOne(t *testing.T) {
 	w := newSkWorld(t)
 	w.s.SongkeyAdd("https://youtu.be/Cr8K88UcO5s", "")
 	w.set("failed", false)
 	w.s.SongkeyJobs()
-	if r := w.s.SongkeyRetry(""); r.Error != "" || states(r) != "n1=received n2=received" {
+	r := w.s.SongkeyRetry([]string{"j1", "nope", "f2"})
+	if states(r) != "n1=received n2=received" || r.Error != "1 of 3 could not be retried: only failed jobs can be retried" {
 		t.Fatalf("got %+v", r)
+	}
+	if got := w.s.loadSkJobs(); len(got) != 2 {
+		t.Fatalf("what did start must be followed: %+v", got)
+	}
+	if r := w.s.SongkeyRetry(nil); r.Error != "" || len(r.Jobs) != 2 {
+		t.Fatalf("nothing to retry: %+v", r)
 	}
 }
 
