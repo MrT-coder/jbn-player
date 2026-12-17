@@ -118,7 +118,8 @@ func newSkWorld(t *testing.T) *skWorld {
 		case r.URL.Path == "/playlists":
 			http.NotFound(rw, r) // songkey before the target parameter
 		case r.URL.Path == "/failed":
-			io.WriteString(rw, `{"failed":[{"id":"j1","state":"failed","title":"T","reason":"gone"},{"id":"f2","state":"failed","title":"U"}]}`)
+			now := time.Now().Format(time.RFC3339)
+			io.WriteString(rw, `{"failed":[{"id":"j1","state":"failed","title":"T","reason":"gone","updated":"`+now+`"},{"id":"f2","state":"failed","title":"U","updated":"`+now+`"},{"id":"f3","state":"failed","title":"V","updated":"2020-01-01T00:00:00Z"}]}`)
 		case r.URL.Path == "/retry":
 			_ = r.ParseForm()
 			switch {
@@ -454,10 +455,10 @@ func TestSongkeyClearMeTube(t *testing.T) {
 	if d := w.s.SongkeyDownloads(); d.Error != "" || !d.CanClear {
 		t.Fatalf("got %+v", d)
 	}
-	if r := w.s.SongkeyClear("finished"); r.Error != "" || r.Cleared != 3 || r.Kept != 1 {
+	if r := w.s.SongkeyClear("finished", nil); r.Error != "" || r.Cleared != 3 || r.Kept != 1 {
 		t.Fatalf("got %+v", r)
 	}
-	if r := w.s.SongkeyClear("all"); r.Error != "MeTube does not answer" {
+	if r := w.s.SongkeyClear("all", nil); r.Error != "MeTube does not answer" {
 		t.Fatalf("got %+v", r)
 	}
 }
@@ -518,5 +519,31 @@ func TestSongkeyOwnedSongsLeaveOnceInTheirTarget(t *testing.T) {
 	}
 	if len(j.Filed) != 0 || !j.Refreshed || w.gymAsked != 1 {
 		t.Fatalf("Gym must be re-read: %+v, read %d times", j, w.gymAsked)
+	}
+}
+
+func TestSongkeyClearHidesTheSongsForGood(t *testing.T) {
+	w := newSkWorld(t) // an older songkey, which cannot clear MeTube
+	w.s.SongkeyAdd("https://youtu.be/Cr8K88UcO5s", "")
+	w.set("failed", false)
+	w.s.SongkeyJobs() // j1 is followed too
+	if r := w.s.SongkeyClear("failed", []string{"j1"}); r.Error != "" {
+		t.Fatalf("got %+v", r)
+	}
+	// A new service is a new window.
+	w.s = &service{path: w.s.path, ipcPath: w.s.ipcPath, libDir: w.s.libDir}
+	d := w.s.SongkeyDownloads()
+	if len(d.Failed) != 1 || d.Failed[0].ID != "f2" || len(d.Recent) != 1 {
+		t.Fatalf("got %+v", d)
+	}
+	if j := w.s.SongkeyJobs(); len(j.Jobs) != 0 {
+		t.Fatalf("its followed row goes too: %+v", j)
+	}
+	w.targets = true
+	if r := w.s.SongkeyClear("finished", []string{"x2"}); r.Error != "" || r.Cleared != 3 {
+		t.Fatalf("MeTube is cleared as well: %+v", r)
+	}
+	if d := w.s.SongkeyDownloads(); len(d.Recent) != 0 || len(d.Failed) != 1 {
+		t.Fatalf("got %+v", d)
 	}
 }

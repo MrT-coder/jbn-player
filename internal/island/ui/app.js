@@ -200,13 +200,15 @@ function Downloads({ toast }) {
     load();
     toast(r.error || 'Trying again', r.error ? 'err' : 'ok');
   };
-  const clear = async (what) => {
+  const clear = async (what, jobs = []) => {
     if (busy) return;
     setBusy(true);
-    const r = await window.songkeyClear(what);
+    const r = await window.songkeyClear(what, jobs.map((j) => j.id));
     setBusy(false);
+    if (jobs.length) skPoll(); // their followed rows are gone too
+    load();
     if (r.error) return toast(r.error, 'err');
-    toast((r.cleared ? r.cleared + ' cleared' : 'Nothing to clear') + (r.kept ? ', ' + r.kept + ' still in use' : ''));
+    toast(jobs.length ? 'Cleared' : (r.cleared ? r.cleared + ' cleared' : 'Nothing to clear') + (r.kept ? ', ' + r.kept + ' still in use' : ''));
   };
   const list = (title, jobs, extra) => jobs.length ? html`<section class="card sk">
     <div class="row between"><h2>${title} <span class="sub">${jobs.length}</span></h2>${extra || ''}</div>
@@ -220,15 +222,12 @@ function Downloads({ toast }) {
     ${d && !d.error && !d.active.length && !failed.length && !recent.length ? html`<div class="empty">Nothing downloading right now.</div>` : ''}
     ${d ? html`<div class="skcols">
       ${list('In progress', d.active)}
-      ${list('Failed', failed, html`<button class="sm" disabled=${busy} onClick=${() => retry(failed.map((j) => j.id))}>Retry all</button>`)}
-      ${list('Finished in the last 24 h', recent)}
+      ${list('Failed', failed, html`<span class="row">
+        <button class="sm" disabled=${busy} onClick=${() => retry(failed.map((j) => j.id))}>Retry all</button>
+        <button class="sm" disabled=${busy} onClick=${() => clear('failed', failed)}>Clear</button></span>`)}
+      ${list('Finished', recent, html`<button class="sm" disabled=${busy} onClick=${() => clear('finished', recent)}>Clear</button>`)}
     </div>` : ''}
-    ${d && d.canClear ? html`<section class="card sk">
-      <h2>MeTube list</h2>
-      <div class="sub" style="white-space:normal">Removes entries from MeTube's own page. Downloads in progress and the lists above stay.</div>
-      <div class="chips" style="margin-bottom:0">${[['finished', 'Clear finished'], ['failed', 'Clear failed'], ['all', 'Clear both']].map(([what, label]) => html`
-        <button class="sm" disabled=${busy} onClick=${() => clear(what)}>${label}</button>`)}</div>
-    </section>` : ''}
+    ${d && d.canClear ? html`<div class="sub" style="margin-top:4px"><button class="ghost sm" disabled=${busy} onClick=${() => clear('all')}>Clear MeTube's list</button></div>` : ''}
   </main>`;
 }
 

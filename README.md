@@ -57,9 +57,10 @@ or a browser tab you have to keep open. jbn-player takes a different approach:
 - Every link goes to songkey's library playlist; with a songkey that supports it
   you can also pick one more playlist for it
 - Downloads tab: everything songkey is doing, including what you sent from the
-  phone, with the songs that failed, why, and a retry button for one or all. It can also empty MeTube's list of finished and
-  failed downloads (needs a songkey with that feature; the files are kept
-  unless MeTube runs with `DELETE_FILE_ON_TRASHCAN=true`)
+  phone, plus what failed (and why, with a retry button) or finished in the
+  last 24 hours. "Clear" empties a list here and in MeTube (the latter needs a
+  songkey with that feature; the files are kept unless MeTube runs with
+  `DELETE_FILE_ON_TRASHCAN=true`)
 - Resizable window: drag any edge, or press Ctrl+E (or the corner button) to
   switch between a compact and a wide size; both are remembered. The compact
   one closes when you click elsewhere, the wide one stays until you close it

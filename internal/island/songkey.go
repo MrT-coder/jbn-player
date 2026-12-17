@@ -365,7 +365,7 @@ func (s *service) SongkeyJobs() skJobsResult {
 
 type skDownloads struct {
 	Active []skJobView `json:"active"` // everything in progress, whoever asked for it
-	Failed []skJobView `json:"failed"` // requested and not in the library
+	Failed []skJobView `json:"failed"` // failed in the last day and not in the library
 	Recent []skJobView `json:"recent"` // finished in the last day
 	// CanClear: this songkey can empty MeTube's list.
 	CanClear bool   `json:"canClear"`
@@ -380,12 +380,14 @@ func jobViews(jobs []songkey.Job) []skJobView {
 	return out
 }
 
-// recentJobs keeps what finished in the last day: songkey always sends its 20
-// latest, which can go back weeks.
+const recentFor = 24 * time.Hour
+
+// recentJobs keeps what ended in the last day: songkey remembers its failures
+// forever and its 20 latest finished ones, which can go back weeks.
 func recentJobs(jobs []songkey.Job, now time.Time) []songkey.Job {
 	var out []songkey.Job
 	for _, j := range jobs {
-		if at, err := time.Parse(time.RFC3339, j.Updated); err == nil && now.Sub(at) <= 24*time.Hour {
+		if at, err := time.Parse(time.RFC3339, j.Updated); err == nil && now.Sub(at) <= recentFor {
 			out = append(out, j)
 		}
 	}
@@ -422,11 +424,13 @@ func (s *service) SongkeyDownloads() skDownloads {
 	if err != nil {
 		return skDownloads{Error: err.Error()}
 	}
-	out := skDownloads{Active: jobViews(st.Active), Recent: jobViews(recentJobs(st.Recent, time.Now())), CanClear: st.Has(songkey.FeatureMeTubeClear)}
+	shown := func(jobs []songkey.Job) []songkey.Job { return s.notCleared(recentJobs(jobs, time.Now())) }
+	out := skDownloads{Active: jobViews(st.Active), Recent: jobViews(shown(st.Recent)), CanClear: st.Has(songkey.FeatureMeTubeClear)}
 	failed, err := c.Failed(ctx)
 	if err != nil {
 		out.Error = err.Error()
 	}
+	failed = shown(failed)
 	if rest, err := s.missing(failed); err == nil { // without a library copy, show them all
 		failed = rest
 	}
@@ -440,9 +444,11 @@ type skClearResult struct {
 	Error   string `json:"error"`
 }
 
-// SongkeyClear empties MeTube's list: what is finished, failed or all. It goes
-// through songkey, which knows the entries it still needs.
-func (s *service) SongkeyClear(what string) skClearResult {
+// SongkeyClear hides these songs from the downloads for good and empties the
+// same part of MeTube's list: what is finished, failed or all. songkey does the
+// latter, as it knows the entries it still needs.
+func (s *service) SongkeyClear(what string, ids []string) skClearResult {
+	s.hideJobs(ids)
 	c, err := s.songkeyClient()
 	if err != nil {
 		return skClearResult{Error: err.Error()}
@@ -450,10 +456,73 @@ func (s *service) SongkeyClear(what string) skClearResult {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	r, err := c.ClearMeTube(ctx, what)
+	var e *songkey.Error
+	if len(ids) > 0 && errors.As(err, &e) && e.Status == http.StatusNotFound {
+		return skClearResult{} // a songkey that cannot: hiding them was all there was to do
+	}
 	if err != nil {
 		return skClearResult{Error: err.Error()}
 	}
 	return skClearResult{Cleared: r.Cleared, Kept: r.Kept}
+}
+
+// The cleared jobs live in a small file, id -> when. They are forgotten once
+// recentJobs leaves them out by itself.
+func (s *service) clearedPath() string { return filepath.Join(s.libDir, "songkey-cleared.json") }
+
+// Caller holds skJobsMu.
+func (s *service) loadCleared() map[string]time.Time {
+	m := map[string]time.Time{}
+	if raw, err := os.ReadFile(s.clearedPath()); err == nil {
+		_ = json.Unmarshal(raw, &m) // a corrupt file just means nothing was cleared
+	}
+	if m == nil {
+		m = map[string]time.Time{}
+	}
+	return m
+}
+
+func (s *service) notCleared(jobs []songkey.Job) []songkey.Job {
+	s.skJobsMu.Lock()
+	cleared := s.loadCleared()
+	s.skJobsMu.Unlock()
+	var out []songkey.Job
+	for _, j := range jobs {
+		if _, hidden := cleared[j.ID]; !hidden {
+			out = append(out, j)
+		}
+	}
+	return out
+}
+
+func (s *service) hideJobs(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	s.skJobsMu.Lock()
+	defer s.skJobsMu.Unlock()
+	cleared, now := s.loadCleared(), time.Now()
+	for id, at := range cleared {
+		if now.Sub(at) > 2*recentFor {
+			delete(cleared, id)
+		}
+	}
+	for _, id := range ids {
+		cleared[id] = now
+	}
+	raw, _ := json.Marshal(cleared)
+	_ = os.MkdirAll(s.libDir, 0o700)
+	tmp := s.clearedPath() + ".tmp"
+	if os.WriteFile(tmp, raw, 0o600) == nil {
+		_ = os.Rename(tmp, s.clearedPath())
+	}
+	var rest []skJobView
+	for _, j := range s.loadSkJobs() {
+		if _, hidden := cleared[j.ID]; !hidden {
+			rest = append(rest, j)
+		}
+	}
+	s.saveSkJobs(rest)
 }
 
 // SongkeyRetry asks songkey to try these jobs again and follows the new ones in
