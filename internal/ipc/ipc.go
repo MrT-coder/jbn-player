@@ -6,6 +6,7 @@
 package ipc
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -79,9 +80,10 @@ type Hotkeys interface {
 // Window is what the tray process exposes so `jbn-player --toggle` (bound to a
 // desktop shortcut where global shortcuts cannot be registered, as on
 // Wayland) can open or close the window. A Controller that also implements it
-// gets POST /window/toggle.
+// gets POST /window/toggle, and POST /window/open for a second launch.
 type Window interface {
 	ToggleWindow()
+	OpenWindow() // does nothing when it is already open
 }
 
 // Request is the JSON body of the mutating calls.
@@ -298,15 +300,19 @@ func Serve(path string, c Controller) (stop func(), err error) {
 		})
 	}
 
-	mux.HandleFunc("POST /window/toggle", func(w http.ResponseWriter, r *http.Request) {
-		win, ok := c.(Window)
-		if !ok {
-			http.Error(w, `{"error":"the window cannot be toggled"}`, http.StatusNotImplemented)
-			return
+	window := func(do func(Window)) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			win, ok := c.(Window)
+			if !ok {
+				http.Error(w, `{"error":"the window cannot be controlled"}`, http.StatusNotImplemented)
+				return
+			}
+			do(win)
+			w.WriteHeader(http.StatusNoContent)
 		}
-		win.ToggleWindow()
-		w.WriteHeader(http.StatusNoContent)
-	})
+	}
+	mux.HandleFunc("POST /window/toggle", window(Window.ToggleWindow))
+	mux.HandleFunc("POST /window/open", window(Window.OpenWindow))
 
 	auth := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -330,7 +336,9 @@ func Serve(path string, c Controller) (stop func(), err error) {
 	go func() { _ = srv.Serve(ln) }()
 	return func() {
 		_ = srv.Close()
-		_ = os.Remove(path)
+		if now, err := os.ReadFile(path); err == nil && bytes.Equal(now, raw) { // not another player's
+			_ = os.Remove(path)
+		}
 	}, nil
 }
 
@@ -352,6 +360,19 @@ func Dial(path string) (*Client, error) {
 	}
 	host := fmt.Sprintf("127.0.0.1:%d", ep.Port)
 	return &Client{base: "http://" + host, host: host, token: ep.Token, http: &http.Client{Timeout: 10 * time.Second}}, nil
+}
+
+// Running finds the player that is already running, if there is one. The
+// endpoint file alone is no proof: a killed player leaves it behind.
+func Running(path string) (*Client, bool) {
+	c, err := Dial(path)
+	if err != nil {
+		return nil, false
+	}
+	if _, err := c.State(); err != nil {
+		return nil, false
+	}
+	return c, true
 }
 
 func (c *Client) do(method, op string, body *Request) (player.State, error) {
@@ -508,8 +529,13 @@ func (c *Client) offline(method, op string, body *Request) (offline.Status, erro
 }
 
 // ToggleWindow opens the window, or closes it if it is open.
-func (c *Client) ToggleWindow() error {
-	req, err := http.NewRequest(http.MethodPost, c.base+"/window/toggle", nil)
+func (c *Client) ToggleWindow() error { return c.window("toggle") }
+
+// OpenWindow opens the window unless it is already open.
+func (c *Client) OpenWindow() error { return c.window("open") }
+
+func (c *Client) window(op string) error {
+	req, err := http.NewRequest(http.MethodPost, c.base+"/window/"+op, nil)
 	if err != nil {
 		return err
 	}
@@ -520,7 +546,7 @@ func (c *Client) ToggleWindow() error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusNoContent {
-		return fmt.Errorf("toggle: %s", resp.Status)
+		return fmt.Errorf("%s window: %s", op, resp.Status)
 	}
 	return nil
 }

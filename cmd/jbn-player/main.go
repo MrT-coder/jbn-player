@@ -48,6 +48,19 @@ func main() {
 		return
 	}
 
+	// One player at a time: a second one would take over the endpoint file and
+	// leave the window looking for the wrong player. Show the running one.
+	if path, err := ipc.DefaultPath(); err == nil {
+		if running, ok := ipc.Running(path); ok {
+			log.Println("already running: opening its window")
+			fmt.Fprintln(os.Stderr, "jbn-player is already running")
+			if err := running.OpenWindow(); err != nil {
+				log.Println(err)
+			}
+			return
+		}
+	}
+
 	debug.SetGCPercent(20) // trade a little CPU for a smaller resident heap
 
 	exe, err := os.Executable()
