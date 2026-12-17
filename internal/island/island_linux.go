@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"os/signal"
 	"runtime"
@@ -14,6 +15,7 @@ import (
 	"github.com/ebitengine/purego"
 
 	"jbnplayer/internal/ipc"
+	"jbnplayer/internal/settings"
 	"jbnplayer/internal/store"
 )
 
@@ -54,6 +56,11 @@ var (
 	gtkWindowMove               func(w uintptr, x, y int32)
 	gtkWindowIsActive           func(w uintptr) bool
 	gtkWindowBeginMoveDrag      func(w uintptr, button, rootX, rootY int32, timestamp uint32)
+	gtkWindowBeginResizeDrag    func(w uintptr, edge, button, rootX, rootY int32, timestamp uint32)
+	gtkWindowResize             func(w uintptr, width, height int32)
+	gtkWindowGetSize            func(w uintptr, width, height *int32)
+	gtkWindowGetPosition        func(w uintptr, x, y *int32)
+	gtkWidgetSetSizeRequest     func(w uintptr, width, height int32)
 	gtkWindowPresent            func(w uintptr)
 	gtkContainerAdd             func(container, child uintptr)
 	gtkWidgetShowAll            func(w uintptr)
@@ -166,6 +173,11 @@ func loadGTK() error {
 		{gtk, &gtkWindowMove, "gtk_window_move"},
 		{gtk, &gtkWindowIsActive, "gtk_window_is_active"},
 		{gtk, &gtkWindowBeginMoveDrag, "gtk_window_begin_move_drag"},
+		{gtk, &gtkWindowBeginResizeDrag, "gtk_window_begin_resize_drag"},
+		{gtk, &gtkWindowResize, "gtk_window_resize"},
+		{gtk, &gtkWindowGetSize, "gtk_window_get_size"},
+		{gtk, &gtkWindowGetPosition, "gtk_window_get_position"},
+		{gtk, &gtkWidgetSetSizeRequest, "gtk_widget_set_size_request"},
 		{gtk, &gtkWindowPresent, "gtk_window_present"},
 		{gtk, &gtkContainerAdd, "gtk_container_add"},
 		{gtk, &gtkWidgetShowAll, "gtk_widget_show_all"},
@@ -268,7 +280,10 @@ func dispatch(f func()) {
 // popup is the window; only touched on the GTK thread.
 type popup struct {
 	win, view uintptr
-	w, h      int // window size in GTK units, popupW x popupH scaled
+	scale     float64 // GTK units per page pixel
+	sizes     *windowSizes
+	set       [2]int32 // the size the program gave the window, in GTK units
+	changes   int      // configure events waiting for resized
 	hadFocus  bool
 	closed    bool
 }
@@ -327,11 +342,72 @@ func (p *popup) place() {
 	if mon == 0 {
 		return
 	}
-	var wa gdkRect
-	gdkMonitorGetWorkarea(mon, &wa)
-	x, y := placeNear(int(cx), int(cy), p.w, p.h, int(wa.X), int(wa.Y), int(wa.W), int(wa.H))
+	wa := workArea(mon)
+	s := p.sizes.Size()
+	w, h := fit(p.units(s.W), p.units(s.H), wa)
+	x, y := placeNear(int(cx), int(cy), w, h, wa.X, wa.Y, wa.W, wa.H)
+	p.resize(w, h)
 	gtkWindowMove(p.win, int32(x), int32(y))
 }
+
+func workArea(mon uintptr) box {
+	var r gdkRect
+	gdkMonitorGetWorkarea(mon, &r)
+	return box{int(r.X), int(r.Y), int(r.W), int(r.H)}
+}
+
+// units turns page pixels into GTK units.
+func (p *popup) units(px int) int { return int(math.Round(float64(px) * p.scale)) }
+
+// applyMode makes a compact window behave like a tray popup and a wide one
+// like a normal window, which other windows may cover and the taskbar lists.
+func (p *popup) applyMode() {
+	gtkWindowSetKeepAbove(p.win, !p.sizes.Wide)
+	gtkWindowSetSkipTaskbarHint(p.win, !p.sizes.Wide)
+	gtkWindowSetSkipPagerHint(p.win, !p.sizes.Wide)
+}
+
+func (p *popup) resize(w, h int) {
+	p.set = [2]int32{int32(w), int32(h)}
+	gtkWindowResize(p.win, p.set[0], p.set[1])
+}
+
+// resized remembers the size the user left the window at.
+func (p *popup) resized() {
+	if p.closed {
+		return
+	}
+	var w, h int32
+	gtkWindowGetSize(p.win, &w, &h)
+	if p.set == [2]int32{w, h} {
+		return // not the user's doing; it may be smaller than theirs to fit this screen
+	}
+	p.set = [2]int32{w, h}
+	p.sizes.record(int(math.Round(float64(w)/p.scale)), int(math.Round(float64(h)/p.scale)))
+	p.applyMode()
+}
+
+// toggleWide switches between the compact and the wide size.
+func (p *popup) toggleWide() {
+	if p.closed {
+		return
+	}
+	var x, y, w, h int32
+	gtkWindowGetPosition(p.win, &x, &y)
+	gtkWindowGetSize(p.win, &w, &h)
+	s := p.sizes.toggle()
+	nw, nh := p.units(s.W), p.units(s.H)
+	if mon := gdkDisplayGetMonitorAtPoint(gdkDisplayGetDefault(), x+w/2, y+h/2); mon != 0 {
+		b := regrow(box{int(x), int(y), int(w), int(h)}, nw, nh, workArea(mon))
+		nw, nh = b.W, b.H
+		gtkWindowMove(p.win, int32(b.X), int32(b.Y))
+	}
+	p.resize(nw, nh)
+	p.applyMode()
+}
+
+// gdkEdges maps the page's handles to GdkWindowEdge.
+var gdkEdges = map[string]int32{"nw": 0, "n": 1, "ne": 2, "w": 3, "e": 4, "sw": 5, "s": 6, "se": 7}
 
 // placeNear computes the top-left corner of a w x h popup for a click at
 // (cx, cy) on a work area: centered on the click horizontally, against the
@@ -403,18 +479,18 @@ func Run() error {
 	}
 
 	scale := scaleFor(gdkScreenGetResolution(gdkScreenGetDefault()))
-	p := &popup{win: gtkWindowNew(0), w: int(popupW * scale), h: int(popupH * scale)} // GTK_WINDOW_TOPLEVEL
+	p := &popup{win: gtkWindowNew(0), scale: scale, sizes: loadWindowSizes()} // GTK_WINDOW_TOPLEVEL
+	size := p.sizes.Size()
 	gtkWindowSetTitle(p.win, "jbn-player")
-	gtkWindowSetDefaultSize(p.win, int32(p.w), int32(p.h))
-	log.Printf("popup %dx%d (scale %.2f)", p.w, p.h, scale)
+	gtkWindowSetDefaultSize(p.win, int32(p.units(size.W)), int32(p.units(size.H)))
+	log.Printf("popup %dx%d (scale %.2f)", size.W, size.H, scale)
 	gtkWindowSetDecorated(p.win, false)
-	// A fixed-size utility window: tiling window managers (KWin tiling
-	// scripts, i3, sway...) float it instead of tiling it like an app.
-	gtkWindowSetResizable(p.win, false)
+	gtkWindowSetResizable(p.win, true)
+	gtkWidgetSetSizeRequest(p.win, int32(p.units(settings.MinWidth)), int32(p.units(settings.MinHeight)))
+	// A utility window: tiling window managers (i3, sway...) float it instead
+	// of tiling it like an app.
 	gtkWindowSetTypeHint(p.win, 5) // GDK_WINDOW_TYPE_HINT_UTILITY
-	gtkWindowSetSkipTaskbarHint(p.win, true)
-	gtkWindowSetSkipPagerHint(p.win, true)
-	gtkWindowSetKeepAbove(p.win, true)
+	p.applyMode()
 
 	bindings := svc.bindings()
 	bindings["closeIsland"] = func() { dispatch(p.close) }
@@ -427,6 +503,15 @@ func Run() error {
 			gtkWindowBeginMoveDrag(p.win, 1, x, y, 0) // button 1, GDK_CURRENT_TIME
 		})
 	}
+	bindings["startResize"] = func(edge string) {
+		dispatch(func() {
+			if e, ok := gdkEdges[edge]; ok && !p.closed {
+				x, y := pointer()
+				gtkWindowBeginResizeDrag(p.win, e, 1, x, y, 0)
+			}
+		})
+	}
+	bindings["toggleWide"] = func() { dispatch(p.toggleWide) }
 	names := make([]string, 0, len(bindings))
 	for n := range bindings {
 		names = append(names, n)
@@ -467,7 +552,8 @@ func Run() error {
 		gtkMainQuit()
 		return 0
 	}), 0, 0, 0)
-	// Close when another window takes the focus, like a tray popup. It never
+	// Close when another window takes the focus, like a tray popup; a wide
+	// window is there to work with and stays until it is closed. It never
 	// fires before the popup had the focus once. A <select> list is a window
 	// of its own (WebKitGTK shows it as a GTK menu) and takes the focus: while
 	// one is showing, look again a moment later instead of closing, so a click
@@ -475,7 +561,7 @@ func Run() error {
 	var focusCheck uintptr
 	focusCheck = purego.NewCallback(func(_ uintptr) uintptr {
 		switch {
-		case p.closed || gtkWindowIsActive(p.win):
+		case p.closed || p.sizes.Wide || gtkWindowIsActive(p.win):
 		case p.menuShowing():
 			gTimeoutAdd(250, focusCheck, 0)
 		default:
@@ -491,6 +577,18 @@ func Run() error {
 		if p.hadFocus {
 			gTimeoutAdd(250, focusCheck, 0)
 		}
+		return 0
+	}), 0, 0, 0)
+	// A drag of the window's edges sends many of these: look once it is over.
+	settled := purego.NewCallback(func(_ uintptr) uintptr {
+		if p.changes--; p.changes == 0 {
+			p.resized()
+		}
+		return 0
+	})
+	gSignalConnectData(p.win, "configure-event", purego.NewCallback(func(_, _, _ uintptr) uintptr {
+		p.changes++
+		gTimeoutAdd(250, settled, 0)
 		return 0
 	}), 0, 0, 0)
 	// The tray process closes the popup with SIGTERM (island.Close). Go

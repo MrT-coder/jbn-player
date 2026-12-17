@@ -4,6 +4,8 @@ package island
 
 import "testing"
 
+const popupW, popupH = 400, 580
+
 // A 1920x1080 screen whose bottom taskbar (40 px) is excluded from the work area.
 var wa = rect{0, 0, 1920, 1040}
 

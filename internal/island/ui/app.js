@@ -28,6 +28,8 @@ const LINE = {
   check: '<path d="M5 12l5 5 9-10"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  expand: '<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>',
+  shrink: '<path d="M20 10h-6V4M14 10l7-7M4 14h6v6M10 14l-7 7"/>',
   sync: '<path d="M20 12a8 8 0 1 0-2.3 5.7M20 5v7h-7"/>', // centered on (12,12) so it turns around its middle
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
   download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
@@ -1043,6 +1045,8 @@ function Settings({ onChanged, toast, setVolume, volume, ap, setAp, upd, setUpd 
 const EMPTY_PS = { queueLen: 0, version: 0, index: 0, current: null, playing: false, shuffle: false, position: 0, duration: 0, volume: 100, cover: '', error: '' };
 let initialAppearance = { accent: '#2d7be0', surface: 'graphite' };
 
+const WIDE = window.matchMedia('(min-width: 640px)'); // settings.WideFrom
+
 function App() {
   const [tab, setTab] = useState('albums');
   const [ps, setPs] = useState(EMPTY_PS);
@@ -1142,6 +1146,10 @@ function App() {
   };
   const sync = { info, syncing, run: runSync };
 
+  // The wide layout (style.css) starts at the width where the window stays open.
+  const [wide, setWide] = useState(WIDE.matches);
+  useEffect(() => { const f = () => setWide(WIDE.matches); WIDE.addEventListener('change', f); return () => WIDE.removeEventListener('change', f); }, []);
+
   // At most once a day the popup asks GitHub for a newer release.
   useEffect(() => { window.updateInfo(false).then(setUpd); }, []);
 
@@ -1151,8 +1159,13 @@ function App() {
   const tabs = [['albums', 'Albums', 'albums'], ['songs', 'Songs', 'songs'], ['playlists', 'Playlists', 'playlists'], ['now', 'Playing', 'playing'], ['settings', 'Settings', 'settings']];
   return html`
     <div class="grip" title="Drag to move" onMouseDown=${() => window.startDrag()}></div>
+    ${['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((e) => html`<div class=${'rz ' + e} onMouseDown=${(ev) => { if (ev.button === 0) { ev.preventDefault(); window.startResize(e); } }}></div>`)}
+    <div class="corner">
     ${offline ? html`<button class="offline-badge" title="Offline: showing downloaded music only. Click to check the server again."
       aria-label="Offline mode. Check the server again" onClick=${checkServer}><${Icon} name="nowifi" size=${15} /></button>` : ''}
+      <${IconBtn} name=${wide ? 'shrink' : 'expand'} title=${(wide ? 'Compact' : 'Wide') + ' window (Ctrl+E)'} cls="win" size=${14} onClick=${() => window.toggleWide()} />
+      ${wide ? html`<${IconBtn} name="close" title="Close (Esc)" cls="win" size=${14} onClick=${() => window.closeIsland()} />` : ''}
+    </div>
     ${tab === 'albums' ? html`<${Albums} key=${libKey} act=${act} toast=${toast} goSettings=${() => setTab('settings')} offline=${offline} onOffline=${() => goOffline(true)} />` : ''}
     ${tab === 'songs' ? html`<${Songs} key=${libKey} act=${act} toast=${toast} sync=${sync} playAll=${playAll} goSettings=${() => setTab('settings')} setPs=${setPs} />` : ''}
     ${tab === 'playlists' ? html`<${Playlists} key=${libKey} act=${act} toast=${toast} sync=${sync} />` : ''}
@@ -1165,8 +1178,12 @@ function App() {
     <nav>${tabs.map(([k, label, icon]) => html`<button class=${tab === k ? 'active' : ''} onClick=${() => setTab(k)}><${Icon} name=${icon} size=${20} /><span>${label}</span></button>`)}</nav>`;
 }
 
-// The window has no title bar: Esc closes it (clicking elsewhere does too).
-window.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.closeIsland(); });
+// The window has no title bar: Esc closes it (clicking elsewhere does too,
+// unless it is wide) and Ctrl+E switches between compact and wide.
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') window.closeIsland();
+  if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'e') { e.preventDefault(); window.toggleWide(); }
+});
 
 // Apply the saved colors before the first paint so the window never flashes the default look.
 window.getAppearance()

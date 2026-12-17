@@ -13,12 +13,8 @@ import (
 	"jbnplayer/internal/settings"
 )
 
-// The popup's size and its gap to the screen edges.
-const (
-	popupW      = 400
-	popupH      = 580
-	popupMargin = 12
-)
+// popupMargin is the popup's gap to the screen edges (sizes: settings.Window).
+const popupMargin = 12
 
 //go:embed ui/index.html ui/style.css ui/app.js ui/vendor/preact-htm.js
 var uiFS embed.FS
@@ -54,7 +50,8 @@ func openService(serversPath, ipcPath, cache string) (*service, error) {
 }
 
 // bindings are the Go functions the page calls as window.<name>(...), each
-// returning a promise. The window adds closeIsland and startDrag.
+// returning a promise. The window adds closeIsland, startDrag,
+// startResize and toggleWide.
 func (svc *service) bindings() map[string]any {
 	return map[string]any{
 		"getServers":     svc.GetServers,
