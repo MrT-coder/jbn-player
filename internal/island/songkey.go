@@ -348,7 +348,7 @@ func (s *service) SongkeyJobs() skJobsResult {
 
 type skDownloads struct {
 	Active []skJobView `json:"active"` // everything in progress, whoever asked for it
-	Failed []skJobView `json:"failed"` // requested and never arrived
+	Failed []skJobView `json:"failed"` // requested and not in the library
 	Recent []skJobView `json:"recent"` // finished in the last day
 	// CanClear: this songkey can empty MeTube's list.
 	CanClear bool   `json:"canClear"`
@@ -375,6 +375,23 @@ func recentJobs(jobs []songkey.Job, now time.Time) []songkey.Job {
 	return out
 }
 
+// missing drops the failed jobs whose song is in the library: songkey keeps
+// listing a song that arrived by another link, as it only compares video ids.
+func (s *service) missing(failed []songkey.Job) ([]songkey.Job, error) {
+	lib, err := s.loadLib()
+	if err != nil || lib == nil {
+		return failed, err
+	}
+	lacks := lib.Lacks()
+	var out []songkey.Job
+	for _, j := range failed {
+		if lacks(j.Title, j.Artist) {
+			out = append(out, j)
+		}
+	}
+	return out, nil
+}
+
 // SongkeyDownloads tells what songkey is doing, including what was sent from
 // the phone or started in MeTube.
 func (s *service) SongkeyDownloads() skDownloads {
@@ -392,6 +409,9 @@ func (s *service) SongkeyDownloads() skDownloads {
 	failed, err := c.Failed(ctx)
 	if err != nil {
 		out.Error = err.Error()
+	}
+	if rest, err := s.missing(failed); err == nil { // without a library copy, show them all
+		failed = rest
 	}
 	out.Failed = jobViews(failed)
 	return out

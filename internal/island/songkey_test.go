@@ -468,3 +468,19 @@ func TestRecentJobsLeavesOldOnesOut(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+func TestSongkeyFailedLeavesOutWhatTheLibraryHas(t *testing.T) {
+	w := newSkWorld(t)
+	if info := w.s.SyncLibrary(); info.Error != "" { // it has "Old" by A
+		t.Fatal(info.Error)
+	}
+	got, err := w.s.missing([]songkey.Job{
+		{ID: "have", Title: "OLD ", Artist: "a"},
+		{ID: "other", Title: "Old", Artist: "B"},
+		{ID: "gone", Title: "New", Artist: "A"},
+		{ID: "untitled"},
+	})
+	if err != nil || len(got) != 3 || got[0].ID != "other" || got[1].ID != "gone" || got[2].ID != "untitled" {
+		t.Fatalf("got %+v %v", got, err)
+	}
+}

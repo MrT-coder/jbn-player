@@ -82,6 +82,21 @@ var foldReplacer = strings.NewReplacer(
 // fold lowercases and removes common accents so "Águila" matches "aguila".
 func fold(s string) string { return foldReplacer.Replace(strings.ToLower(s)) }
 
+// Lacks returns a function that reports whether no song has this title and
+// artist (case and accents aside). An empty title is always lacking.
+func (c *Cache) Lacks() func(title, artist string) bool {
+	key := func(title, artist string) string {
+		return fold(strings.TrimSpace(title)) + "\x00" + fold(strings.TrimSpace(artist))
+	}
+	have := make(map[string]bool, len(c.Songs))
+	for _, s := range c.Songs {
+		have[key(s.Title, s.Artist)] = true
+	}
+	return func(title, artist string) bool {
+		return strings.TrimSpace(title) == "" || !have[key(title, artist)]
+	}
+}
+
 func (c *Cache) index() {
 	sort.SliceStable(c.Songs, func(i, j int) bool { return fold(c.Songs[i].Title) < fold(c.Songs[j].Title) })
 	c.byID = make(map[string]int, len(c.Songs))
