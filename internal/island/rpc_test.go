@@ -90,7 +90,7 @@ func TestEveryServiceBindingIsAFunction(t *testing.T) {
 			t.Errorf("%s is not a function", name)
 		}
 	}
-	if len(bs) != 38 {
-		t.Errorf("%d bindings, want 38", len(bs))
+	if len(bs) != 42 {
+		t.Errorf("%d bindings, want 42", len(bs))
 	}
 }

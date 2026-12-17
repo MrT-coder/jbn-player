@@ -13,12 +13,8 @@ import (
 	"jbnplayer/internal/settings"
 )
 
-// The popup's size and its gap to the screen edges.
-const (
-	popupW      = 400
-	popupH      = 580
-	popupMargin = 12
-)
+// popupMargin is the popup's gap to the screen edges (sizes: settings.Window).
+const popupMargin = 12
 
 //go:embed ui/index.html ui/style.css ui/app.js ui/vendor/preact-htm.js
 var uiFS embed.FS
@@ -54,46 +50,51 @@ func openService(serversPath, ipcPath, cache string) (*service, error) {
 }
 
 // bindings are the Go functions the page calls as window.<name>(...), each
-// returning a promise. The window adds closeIsland and startDrag.
+// returning a promise. The window adds closeIsland, startDrag,
+// startResize and toggleWide.
 func (svc *service) bindings() map[string]any {
 	return map[string]any{
-		"getServers":     svc.GetServers,
-		"testServer":     svc.TestServer,
-		"saveServer":     svc.SaveServer,
-		"deleteServer":   svc.DeleteServer,
-		"setActive":      svc.SetActive,
-		"albums":         svc.Albums,
-		"albumTracks":    svc.AlbumTracks,
-		"searchLibrary":  svc.SearchLibrary,
-		"playerState":    svc.PlayerState,
-		"playerQueue":    svc.PlayerQueue,
-		"getAppearance":  svc.GetAppearance,
-		"setAppearance":  svc.SetAppearance,
-		"audioInfo":      svc.AudioInfo,
-		"audioDo":        svc.AudioDo,
-		"syncInfo":       svc.SyncInfo,
-		"syncLibrary":    svc.SyncLibrary,
-		"songs":          svc.Songs,
-		"playlists":      svc.Playlists,
-		"playlistTracks": svc.PlaylistTracks,
-		"playAll":        svc.PlayAll,
-		"playerDo":       svc.PlayerDo,
-		"offlineStatus":  svc.OfflineStatus,
-		"offlineIDs":     svc.OfflineIDs,
-		"offlineDo":      svc.OfflineDo,
-		"offlineAll":     svc.OfflineAll,
-		"getSongkey":     svc.GetSongkey,
-		"saveSongkey":    svc.SaveSongkey,
-		"songkeyAdd":     svc.SongkeyAdd,
-		"songkeyJobs":    svc.SongkeyJobs,
-		"songkeyDismiss": svc.SongkeyDismiss,
-		"getHotkey":      svc.GetHotkey,
-		"hotkeyDo":       svc.HotkeyDo,
-		"serverStatus":   svc.ServerStatus,
-		"mixOptions":     svc.MixOptions,
-		"mixCount":       svc.MixCount,
-		"playMix":        svc.PlayMix,
-		"updateInfo":     svc.UpdateInfo,
-		"updateDo":       svc.UpdateDo,
+		"getServers":       svc.GetServers,
+		"testServer":       svc.TestServer,
+		"saveServer":       svc.SaveServer,
+		"deleteServer":     svc.DeleteServer,
+		"setActive":        svc.SetActive,
+		"albums":           svc.Albums,
+		"albumTracks":      svc.AlbumTracks,
+		"searchLibrary":    svc.SearchLibrary,
+		"playerState":      svc.PlayerState,
+		"playerQueue":      svc.PlayerQueue,
+		"getAppearance":    svc.GetAppearance,
+		"setAppearance":    svc.SetAppearance,
+		"audioInfo":        svc.AudioInfo,
+		"audioDo":          svc.AudioDo,
+		"syncInfo":         svc.SyncInfo,
+		"syncLibrary":      svc.SyncLibrary,
+		"songs":            svc.Songs,
+		"playlists":        svc.Playlists,
+		"playlistTracks":   svc.PlaylistTracks,
+		"playAll":          svc.PlayAll,
+		"playerDo":         svc.PlayerDo,
+		"offlineStatus":    svc.OfflineStatus,
+		"offlineIDs":       svc.OfflineIDs,
+		"offlineDo":        svc.OfflineDo,
+		"offlineAll":       svc.OfflineAll,
+		"getSongkey":       svc.GetSongkey,
+		"saveSongkey":      svc.SaveSongkey,
+		"songkeyAdd":       svc.SongkeyAdd,
+		"songkeyJobs":      svc.SongkeyJobs,
+		"songkeyDismiss":   svc.SongkeyDismiss,
+		"songkeyDownloads": svc.SongkeyDownloads,
+		"songkeyPlaylists": svc.SongkeyPlaylists,
+		"songkeyClear":     svc.SongkeyClear,
+		"songkeyRetry":     svc.SongkeyRetry,
+		"getHotkey":        svc.GetHotkey,
+		"hotkeyDo":         svc.HotkeyDo,
+		"serverStatus":     svc.ServerStatus,
+		"mixOptions":       svc.MixOptions,
+		"mixCount":         svc.MixCount,
+		"playMix":          svc.PlayMix,
+		"updateInfo":       svc.UpdateInfo,
+		"updateDo":         svc.UpdateDo,
 	}
 }

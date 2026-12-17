@@ -28,6 +28,8 @@ const LINE = {
   check: '<path d="M5 12l5 5 9-10"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  expand: '<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>',
+  shrink: '<path d="M20 10h-6V4M14 10l7-7M4 14h6v6M10 14l-7 7"/>',
   sync: '<path d="M20 12a8 8 0 1 0-2.3 5.7M20 5v7h-7"/>', // centered on (12,12) so it turns around its middle
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
   download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
@@ -117,15 +119,23 @@ const offItems = (ts) => ts.map((t) => ({ id: t.id, title: t.title }));
 // The Go side talks to songkey (the token never reaches this page). Followed
 // jobs are polled every few seconds while one is still in progress.
 
-const SK = { cfg: null, jobs: [], rev: 0, subs: new Set(), timer: 0, onFiled: null };
+const SK = { cfg: null, lists: [], target: '', jobs: [], rev: 0, subs: new Set(), timer: 0, onFiled: null };
 const skNotify = () => SK.subs.forEach((f) => f());
 function useSk() {
   const [, set] = useState(0);
   useEffect(() => { const f = () => set((n) => n + 1); SK.subs.add(f); return () => SK.subs.delete(f); }, []);
   return SK;
 }
-const SK_DONE = new Set(['filed', 'failed', 'duplicate']);
-const SK_LABEL = { received: 'Checking', queued: 'Downloading', downloaded: 'Adding to playlist', failed: 'Failed', duplicate: 'Already in library' };
+const SK_DONE = new Set(['filed', 'failed', 'duplicate', 'expanded']);
+const SK_LABEL = { filed: 'Added', received: 'Checking', queued: 'Downloading', downloaded: 'Adding to playlist', failed: 'Failed', duplicate: 'Already in library', expanded: 'Nothing new' };
+// A retrying job waits from minutes to a day: say when instead of spinning.
+function skLabel(j) {
+  if (j.state !== 'retrying') return SK_LABEL[j.state] || j.state;
+  const at = new Date(j.nextTry || NaN);
+  if (!(at > Date.now())) return 'Retrying soon';
+  const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return 'Retrying ' + (at.toDateString() === new Date().toDateString() ? 'at ' : at.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ', ') + time;
+}
 function skTake(r) {
   SK.jobs = r.jobs || [];
   if (r.filed && r.filed.length) {
@@ -134,16 +144,94 @@ function skTake(r) {
   }
   skNotify();
   clearTimeout(SK.timer);
-  if (SK.jobs.some((j) => !SK_DONE.has(j.state))) SK.timer = setTimeout(skPoll, 4000);
+  const open = SK.jobs.filter((j) => !SK_DONE.has(j.state));
+  if (open.length) SK.timer = setTimeout(skPoll, open.every((j) => j.state === 'retrying') ? 60000 : 4000);
 }
 async function skPoll() { skTake(await window.songkeyJobs()); }
 async function skLoad() {
   SK.cfg = await window.getSongkey();
   skNotify();
-  if (SK.cfg.configured) skPoll();
+  if (!SK.cfg.configured) return;
+  skPoll();
+  // Playlists a link can also go to; none with a songkey that cannot do it.
+  SK.lists = (await window.songkeyPlaylists()).items;
+  if (!SK.lists.some((p) => p.id === SK.target)) SK.target = '';
+  skNotify();
 }
 
-function SongkeyAdd({ toast }) {
+// One job: what it is, where it stands and what can be done about it.
+const SkRow = ({ j, retry, dismiss }) => {
+  const still = SK_DONE.has(j.state) || j.state === 'retrying';
+  return html`<div class="skjob">
+    <div class="grow"><div class="row-title">${j.title || j.id}</div>
+      <div class="sub" title=${j.reason || ''}>${[j.artist, j.target && '→ ' + j.target, j.reason].filter(Boolean).join(' · ')}</div></div>
+    <span class=${'skstate ' + j.state}>${still ? '' : html`<span class="ico spin"><${Icon} name="sync" size=${12} /></span>`}${skLabel(j)}</span>
+    ${retry && (j.state === 'failed' || j.state === 'retrying') ? html`<${IconBtn} name="sync" title="Retry now" cls="sm" size=${14} onClick=${retry} />` : ''}
+    ${dismiss && still ? html`<${IconBtn} name="close" title="Dismiss" cls="sm" size=${14} onClick=${dismiss} />` : ''}
+  </div>`;
+};
+
+// Everything songkey is doing, not only what this window sent.
+function Downloads({ toast }) {
+  const sk = useSk();
+  const [d, setD] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const timer = useRef(0);
+  const alive = useRef(true);
+  const load = async () => {
+    clearTimeout(timer.current);
+    const r = await window.songkeyDownloads();
+    if (!alive.current) return;
+    setD((prev) => (r.error && !r.active ? { ...(prev || { active: [], failed: [], recent: [] }), error: r.error } : r));
+    const moving = (r.active || []).some((j) => j.state !== 'retrying');
+    clearTimeout(timer.current);
+    timer.current = setTimeout(load, moving ? 5000 : 30000);
+  };
+  // A followed job that appears, moves or ends changes these lists too.
+  const followed = sk.jobs.map((j) => j.id + j.state).join();
+  useEffect(() => { load(); }, [followed]);
+  useEffect(() => () => { alive.current = false; clearTimeout(timer.current); }, []);
+  const retry = async (ids) => {
+    if (busy) return;
+    setBusy(true);
+    const r = await window.songkeyRetry(ids);
+    setBusy(false);
+    skTake(r); // some may have started even if others could not
+    load();
+    toast(r.error || 'Trying again', r.error ? 'err' : 'ok');
+  };
+  const clear = async (what, jobs = []) => {
+    if (busy) return;
+    setBusy(true);
+    const r = await window.songkeyClear(what, jobs.map((j) => j.id));
+    setBusy(false);
+    if (jobs.length) skPoll(); // their followed rows are gone too
+    load();
+    if (r.error) return toast(r.error, 'err');
+    toast(jobs.length ? 'Cleared' : (r.cleared ? r.cleared + ' cleared' : 'Nothing to clear') + (r.kept ? ', ' + r.kept + ' still in use' : ''));
+  };
+  const list = (title, jobs, extra) => jobs.length ? html`<section class="card sk">
+    <div class="row between"><h2>${title} <span class="sub">${jobs.length}</span></h2>${extra || ''}</div>
+    <div class="skjobs all">${jobs.map((j) => html`<${SkRow} key=${j.id} j=${j} retry=${() => retry([j.id])} />`)}</div>
+  </section>` : '';
+  const failed = d ? d.failed : [];
+  const recent = d ? d.recent.filter((j) => j.state !== 'failed') : []; // those are listed above
+  return html`<main>
+    <${SongkeyAdd} toast=${toast} list=${false} />
+    ${d && d.error ? html`<div class="banner">${d.error}</div>` : ''}
+    ${d && !d.error && !d.active.length && !failed.length && !recent.length ? html`<div class="empty">Nothing downloading right now.</div>` : ''}
+    ${d ? html`<div class="skcols">
+      ${list('In progress', d.active)}
+      ${list('Failed', failed, html`<span class="row">
+        <button class="sm" disabled=${busy} onClick=${() => retry(failed.map((j) => j.id))}>Retry all</button>
+        <button class="sm" disabled=${busy} onClick=${() => clear('failed', failed)}>Clear</button></span>`)}
+      ${list('Finished', recent, html`<button class="sm" disabled=${busy} onClick=${() => clear('finished', recent)}>Clear</button>`)}
+    </div>` : ''}
+    ${d && d.canClear ? html`<div class="sub" style="margin-top:4px"><button class="ghost sm" disabled=${busy} onClick=${() => clear('all')}>Clear MeTube's list</button></div>` : ''}
+  </main>`;
+}
+
+function SongkeyAdd({ toast, list = true }) {
   const sk = useSk();
   const [link, setLink] = useState('');
   const [busy, setBusy] = useState(false);
@@ -153,11 +241,12 @@ function SongkeyAdd({ toast }) {
     e.preventDefault();
     if (!link.trim() || busy) return;
     setBusy(true);
-    const r = await window.songkeyAdd(link.trim());
+    const r = await window.songkeyAdd(link.trim(), sk.target);
     setBusy(false);
     if (r.error) return setReply({ kind: 'err', text: r.error });
     setLink('');
     setReply({ kind: r.result === 'already_have' ? 'info' : 'ok', text: r.message });
+    if (r.refreshed) { SK.rev++; skNotify(); }
     if (r.job) skPoll();
   };
   return html`<div class="card sk">
@@ -166,14 +255,14 @@ function SongkeyAdd({ toast }) {
         aria-label="YouTube link" onInput=${(e) => setLink(e.target.value)} />
       <button type="submit" class="primary" disabled=${busy || !link.trim()}>${busy ? 'Sending…' : 'Add'}</button>
     </form>
+    ${sk.lists.some((p) => !p.default) ? html`<label class="sktarget"><span>Also add to</span>
+      <select value=${sk.target} onChange=${(e) => { SK.target = e.target.value; skNotify(); }}>
+        <option value="">${'Only ' + ((sk.lists.find((p) => p.default) || {}).name || 'the library playlist')}</option>
+        ${sk.lists.filter((p) => !p.default).map((p) => html`<option value=${p.id}>${p.name}</option>`)}
+      </select></label>` : ''}
     ${reply ? html`<div class=${'skmsg ' + reply.kind}>${reply.text}<button class="icon ghost sm" title="Hide" aria-label="Hide" onClick=${() => setReply(null)}><${Icon} name="close" size=${13} /></button></div>` : ''}
-    ${sk.jobs.length ? html`<div class="skjobs">${sk.jobs.map((j) => html`
-      <div class="skjob" key=${j.id}>
-        <div class="grow"><div class="row-title">${j.title || j.id}</div>
-          <div class="sub">${[j.artist, j.reason].filter(Boolean).join(' · ')}</div></div>
-        <span class=${'skstate ' + j.state}>${SK_DONE.has(j.state) ? '' : html`<span class="ico spin"><${Icon} name="sync" size=${12} /></span>`}${SK_LABEL[j.state] || j.state}</span>
-        ${SK_DONE.has(j.state) ? html`<${IconBtn} name="close" title="Dismiss" cls="sm" size=${14} onClick=${async () => skTake(await window.songkeyDismiss(j.id))} />` : ''}
-      </div>`)}</div>` : ''}
+    ${list && sk.jobs.length ? html`<div class="skjobs">${sk.jobs.map((j) => html`<${SkRow} key=${j.id} j=${j}
+      dismiss=${async () => skTake(await window.songkeyDismiss(j.id))} />`)}</div>` : ''}
   </div>`;
 }
 
@@ -1034,6 +1123,8 @@ function Settings({ onChanged, toast, setVolume, volume, ap, setAp, upd, setUpd 
 const EMPTY_PS = { queueLen: 0, version: 0, index: 0, current: null, playing: false, shuffle: false, position: 0, duration: 0, volume: 100, cover: '', error: '' };
 let initialAppearance = { accent: '#2d7be0', surface: 'graphite' };
 
+const WIDE = window.matchMedia('(min-width: 640px)'); // settings.WideFrom
+
 function App() {
   const [tab, setTab] = useState('albums');
   const [ps, setPs] = useState(EMPTY_PS);
@@ -1133,20 +1224,32 @@ function App() {
   };
   const sync = { info, syncing, run: runSync };
 
+  // The wide layout (style.css) starts at the width where the window stays open.
+  const [wide, setWide] = useState(WIDE.matches);
+  useEffect(() => { const f = () => setWide(WIDE.matches); WIDE.addEventListener('change', f); return () => WIDE.removeEventListener('change', f); }, []);
+
   // At most once a day the popup asks GitHub for a newer release.
   useEffect(() => { window.updateInfo(false).then(setUpd); }, []);
 
   // First run: no server yet means the setup form comes first.
   useEffect(() => { window.getServers().then((l) => { if (l.length === 0) setTab('settings'); }); }, []);
 
-  const tabs = [['albums', 'Albums', 'albums'], ['songs', 'Songs', 'songs'], ['playlists', 'Playlists', 'playlists'], ['now', 'Playing', 'playing'], ['settings', 'Settings', 'settings']];
+  const sk = useSk(); // without songkey there is nothing to download from
+  const tabs = [['albums', 'Albums', 'albums'], ['songs', 'Songs', 'songs'], ['playlists', 'Playlists', 'playlists'],
+    ...(sk.cfg && sk.cfg.configured ? [['downloads', 'Downloads', 'download']] : []), ['now', 'Playing', 'playing'], ['settings', 'Settings', 'settings']];
   return html`
     <div class="grip" title="Drag to move" onMouseDown=${() => window.startDrag()}></div>
+    ${['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((e) => html`<div class=${'rz ' + e} onMouseDown=${(ev) => { if (ev.button === 0) { ev.preventDefault(); window.startResize(e); } }}></div>`)}
+    <div class="corner">
     ${offline ? html`<button class="offline-badge" title="Offline: showing downloaded music only. Click to check the server again."
       aria-label="Offline mode. Check the server again" onClick=${checkServer}><${Icon} name="nowifi" size=${15} /></button>` : ''}
+      <${IconBtn} name=${wide ? 'shrink' : 'expand'} title=${(wide ? 'Compact' : 'Wide') + ' window (Ctrl+E)'} cls="win" size=${14} onClick=${() => window.toggleWide()} />
+      ${wide ? html`<${IconBtn} name="close" title="Close (Esc)" cls="win" size=${14} onClick=${() => window.closeIsland()} />` : ''}
+    </div>
     ${tab === 'albums' ? html`<${Albums} key=${libKey} act=${act} toast=${toast} goSettings=${() => setTab('settings')} offline=${offline} onOffline=${() => goOffline(true)} />` : ''}
     ${tab === 'songs' ? html`<${Songs} key=${libKey} act=${act} toast=${toast} sync=${sync} playAll=${playAll} goSettings=${() => setTab('settings')} setPs=${setPs} />` : ''}
     ${tab === 'playlists' ? html`<${Playlists} key=${libKey} act=${act} toast=${toast} sync=${sync} />` : ''}
+    ${tab === 'downloads' ? html`<${Downloads} key=${libKey} toast=${toast} />` : ''}
     ${tab === 'now' ? html`<${NowPlaying} ps=${ps} act=${act} goLibrary=${() => setTab('albums')} setVolume=${setVolume} />` : ''}
     ${tab === 'settings' ? html`<${Settings} onChanged=${() => setLibKey(libKey + 1)} toast=${toast} setVolume=${setVolume} volume=${ps.volume} ap=${ap} setAp=${setAp} upd=${upd} setUpd=${setUpd} />` : ''}
     ${tab !== 'settings' ? html`<${UpdateNotice} upd=${upd} setUpd=${setUpd} toast=${toast} />` : ''}
@@ -1156,8 +1259,12 @@ function App() {
     <nav>${tabs.map(([k, label, icon]) => html`<button class=${tab === k ? 'active' : ''} onClick=${() => setTab(k)}><${Icon} name=${icon} size=${20} /><span>${label}</span></button>`)}</nav>`;
 }
 
-// The window has no title bar: Esc closes it (clicking elsewhere does too).
-window.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.closeIsland(); });
+// The window has no title bar: Esc closes it (clicking elsewhere does too,
+// unless it is wide) and Ctrl+E switches between compact and wide.
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') window.closeIsland();
+  if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'e') { e.preventDefault(); window.toggleWide(); }
+});
 
 // Apply the saved colors before the first paint so the window never flashes the default look.
 window.getAppearance()

@@ -48,6 +48,19 @@ func main() {
 		return
 	}
 
+	// One player at a time: a second one would take over the endpoint file and
+	// leave the window looking for the wrong player. Show the running one.
+	if path, err := ipc.DefaultPath(); err == nil {
+		if running, ok := ipc.Running(path); ok {
+			log.Println("already running: opening its window")
+			fmt.Fprintln(os.Stderr, "jbn-player is already running")
+			if err := running.OpenWindow(); err != nil {
+				log.Println(err)
+			}
+			return
+		}
+	}
+
 	debug.SetGCPercent(20) // trade a little CPU for a smaller resident heap
 
 	exe, err := os.Executable()
@@ -105,7 +118,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer p.Close()
-	p.OnTrack(func(t player.Track) { tray.SetTooltip(fmt.Sprintf("%s - %s", t.Artist, t.Title)) })
+	p.OnTrack(func(t player.Track, paused bool) { tray.SetTooltip(tray.NowPlaying(t.Artist, t.Title, paused)) })
 
 	// The window may change the servers and the accent color: pick both up when it closes.
 	appearancePath, _ := settings.AppearancePath()

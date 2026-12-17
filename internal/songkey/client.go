@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,7 +28,8 @@ const (
 	ResultPlaylistReceived = "playlist_received"
 )
 
-// Job states, in order. filed, failed and duplicate are terminal.
+// Job states. filed, failed, duplicate and expanded are terminal; a retrying
+// job hit an error (Reason) and is tried again by itself at NextTry.
 const (
 	StateReceived   = "received"
 	StateQueued     = "queued"
@@ -35,22 +37,57 @@ const (
 	StateFiled      = "filed"
 	StateFailed     = "failed"
 	StateDuplicate  = "duplicate"
+	StateRetrying   = "retrying"
+	StateExpanded   = "expanded" // a playlist whose songs became jobs of their own
 )
 
-// Job is one song songkey is working on.
+// Job is one song, or one playlist request, songkey is working on.
 type Job struct {
-	ID      string `json:"id"`
-	State   string `json:"state"`
-	Title   string `json:"title"`
-	Artist  string `json:"artist"`
-	Reason  string `json:"reason,omitempty"`
-	URL     string `json:"url,omitempty"`
-	Updated string `json:"updated,omitempty"`
+	ID      string   `json:"id"`
+	State   string   `json:"state"`
+	Title   string   `json:"title"`
+	Artist  string   `json:"artist"`
+	Reason  string   `json:"reason,omitempty"`
+	URL     string   `json:"url,omitempty"`
+	Updated string   `json:"updated,omitempty"`
+	NextTry string   `json:"next_try,omitempty"` // RFC 3339; not reliable inside Songs
+	Batch   string   `json:"batch,omitempty"`    // the playlist job it came with
+	Targets []Target `json:"targets,omitempty"`  // playlists asked for besides the library one
+	Songs   []Job    `json:"songs,omitempty"`    // only for a playlist asked by its id
 }
 
 // Terminal reports whether the job will not change any more.
 func (j Job) Terminal() bool {
-	return j.State == StateFiled || j.State == StateFailed || j.State == StateDuplicate
+	switch j.State {
+	case StateFiled, StateFailed, StateDuplicate, StateExpanded:
+		return true
+	}
+	return false
+}
+
+// States of a Target.
+const (
+	TargetPending = "pending"
+	TargetAdded   = "added"
+	TargetThere   = "already_there"
+	TargetFailed  = "failed"
+)
+
+// Target is an extra Navidrome playlist a song goes to.
+type Target struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// TargetPlaylist is a playlist songkey can add songs to. Default marks the
+// library playlist, which every song goes to anyway.
+type TargetPlaylist struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	SongCount int    `json:"song_count"`
+	Default   bool   `json:"default"`
 }
 
 // Playlist is a YouTube playlist (in /add) or the library playlist (in /status).
@@ -65,6 +102,7 @@ type AddResult struct {
 	Message  string    `json:"message"`
 	Job      *Job      `json:"job,omitempty"`
 	Playlist *Playlist `json:"playlist,omitempty"`
+	Target   *Target   `json:"target,omitempty"`
 }
 
 // Status is the reply of /status (without a job id).
@@ -73,6 +111,28 @@ type Status struct {
 	Indexed  int      `json:"indexed"`
 	Active   []Job    `json:"active"`
 	Recent   []Job    `json:"recent"`
+	// Features names what this songkey can do; older ones send none.
+	Features []string `json:"features,omitempty"`
+}
+
+// FeatureMeTubeClear: the songkey has ClearMeTube.
+const FeatureMeTubeClear = "metube_clear"
+
+// Has reports whether this songkey can do something.
+func (s Status) Has(feature string) bool { return slices.Contains(s.Features, feature) }
+
+// What ClearMeTube removes from MeTube's list.
+const (
+	ClearFinished = "finished"
+	ClearFailed   = "failed"
+	ClearAll      = "all"
+)
+
+// Cleared is the outcome of ClearMeTube. Kept entries are still needed by a
+// song on its way and can be cleared later.
+type Cleared struct {
+	Cleared int `json:"cleared"`
+	Kept    int `json:"kept"`
 }
 
 // Error is an error reply. Error() is the server's human message.
@@ -102,15 +162,29 @@ type Client struct {
 	http        *http.Client
 }
 
-// New returns a client for base (a trailing slash is fine).
+// BaseURL cleans an address typed by a person: the one at hand is often the
+// phone's share link, which ends in /add and may carry a query.
+func BaseURL(s string) string {
+	s, _, _ = strings.Cut(strings.TrimSpace(s), "?")
+	s = strings.TrimRight(s, "/")
+	for _, endpoint := range []string{"/add", "/status"} {
+		s = strings.TrimRight(strings.TrimSuffix(s, endpoint), "/")
+	}
+	return s
+}
+
+// New returns a client for base (see BaseURL for what is tolerated).
 func New(base, token string) *Client {
-	return &Client{base: strings.TrimRight(base, "/"), token: token, http: &http.Client{Timeout: 20 * time.Second}}
+	return &Client{base: BaseURL(base), token: token, http: &http.Client{Timeout: 20 * time.Second}}
 }
 
 // Add sends a YouTube link (a song or a playlist). already_have comes back as
-// a result, not as an error.
-func (c *Client) Add(ctx context.Context, link string) (AddResult, error) {
+// a result, not as an error. target is the id of one of Playlists, or empty.
+func (c *Client) Add(ctx context.Context, link, target string) (AddResult, error) {
 	form := url.Values{"url": {link}, "format": {"json"}}
+	if target != "" {
+		form.Set("target", target)
+	}
 	var r AddResult
 	err := c.do(ctx, http.MethodPost, "/add", strings.NewReader(form.Encode()), &r, http.StatusConflict)
 	return r, err
@@ -129,6 +203,50 @@ func (c *Client) Job(ctx context.Context, id string) (Job, error) {
 func (c *Client) Status(ctx context.Context) (Status, error) {
 	var r Status
 	err := c.do(ctx, http.MethodGet, "/status?format=json", nil, &r)
+	return r, err
+}
+
+// Playlists returns the playlists a song can also be added to. An older songkey
+// answers with a 404 that is not JSON.
+func (c *Client) Playlists(ctx context.Context) ([]TargetPlaylist, error) {
+	var r struct {
+		Playlists []TargetPlaylist `json:"playlists"`
+	}
+	err := c.do(ctx, http.MethodGet, "/playlists?format=json", nil, &r)
+	return r.Playlists, err
+}
+
+// Failed returns the songs that were requested and never arrived.
+func (c *Client) Failed(ctx context.Context) ([]Job, error) {
+	var r struct {
+		Failed []Job `json:"failed"`
+	}
+	err := c.do(ctx, http.MethodGet, "/failed?format=json", nil, &r)
+	return r.Failed, err
+}
+
+// Retry starts a failed job again, or brings a scheduled retry forward. An
+// empty id retries everything in Failed. The returned jobs have new ids.
+func (c *Client) Retry(ctx context.Context, id string) ([]Job, error) {
+	form := url.Values{"format": {"json"}}
+	if id == "" {
+		form.Set("all", "1")
+	} else {
+		form.Set("job", id)
+	}
+	var r struct {
+		Retrying []Job `json:"retrying"`
+	}
+	err := c.do(ctx, http.MethodPost, "/retry", strings.NewReader(form.Encode()), &r)
+	return r.Retrying, err
+}
+
+// ClearMeTube empties MeTube's list of finished and failed downloads. It never
+// cancels one in progress.
+func (c *Client) ClearMeTube(ctx context.Context, what string) (Cleared, error) {
+	form := url.Values{"what": {what}, "format": {"json"}}
+	var r Cleared
+	err := c.do(ctx, http.MethodPost, "/metube/clear", strings.NewReader(form.Encode()), &r)
 	return r, err
 }
 

@@ -3,6 +3,7 @@ package tray
 
 import (
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/energye/systray"
@@ -53,6 +54,20 @@ func Run(h Handlers, onExit func()) {
 		systray.AddSeparator()
 		systray.AddMenuItem("Quit", "").Click(systray.Quit)
 	}, onExit)
+}
+
+// NowPlaying is the hover text for a song. The artist is left out when the
+// title already starts with it ("Artist - Song", as YouTube titles do).
+func NowPlaying(artist, title string, paused bool) string {
+	s := title
+	head, _, named := strings.Cut(strings.ToLower(title), " - ")
+	if artist != "" && !(named && strings.HasPrefix(head, strings.ToLower(artist))) {
+		s = artist + " - " + title
+	}
+	if paused {
+		s = "Paused: " + s
+	}
+	return s
 }
 
 // SetTooltip updates the hover text (used for "now playing").

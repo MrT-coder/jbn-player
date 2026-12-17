@@ -78,7 +78,7 @@ nav button.active { color: var(--accent-hover); box-shadow: inset 0 2px 0 var(--
 .chips { display: flex; gap: 6px; margin: 12px 0; flex-wrap: wrap; }
 .chip { background: var(--card); color: var(--muted); border-radius: 99px; padding: 5px 12px; font-size: 12px; }
 .chip.active { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent-hover); }
-.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
 .album { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; text-align: left;
          display: grid; gap: 8px; animation: rise .22s var(--ease) both; }
 .album:hover { background: var(--card-hover); }
@@ -226,18 +226,24 @@ button.icon.on { color: var(--accent-hover); }
 .skmsg button { margin-left: auto; flex: none; }
 .skmsg.err { color: var(--err); }
 .skmsg.info { color: var(--muted); }
-.skjobs { margin-top: 10px; display: grid; gap: 2px; }
+.skjobs { margin-top: 10px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; max-height: 260px; overflow-y: auto; }
 .skjob { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
 .skstate { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: 11.5px; color: var(--accent-hover); }
 .skstate.failed { color: var(--err); }
-.skstate.duplicate { color: var(--muted); }
+.skstate.duplicate, .skstate.expanded, .skstate.retrying { color: var(--muted); }
+
+.sktarget { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.sktarget span { flex: none; } .sktarget select { padding: 6px 10px; font-size: 13px; }
+.card.sk h2 { margin: 0; } .card.sk h2 .sub { font-weight: 400; }
+.skjobs.all { max-height: none; }
+.skcols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 0 12px; align-items: start; }
 
 /* Shortcut: the current combination and the recording state */
 .kbd { display: inline-flex; align-items: center; min-height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); font: 600 13px/1 ui-monospace, Consolas, monospace; color: var(--text); background: transparent; }
 .kbd.rec { border-color: var(--accent); color: var(--accent); font-family: inherit; font-weight: 500; text-align: left; cursor: default; }
 
 /* offline mode: a small no-network badge in the top-right corner, in the accent color */
-.offline-badge { position: absolute; top: 2px; right: 10px; z-index: 6; padding: 3px; line-height: 0;
+.offline-badge { padding: 3px; line-height: 0;
   background: transparent; color: var(--accent); animation: rise .2s var(--ease) both; }
 .offline-badge:hover { background: var(--card); color: var(--accent-hover); }
 
@@ -255,3 +261,29 @@ button.with-icon.on { color: var(--accent-hover); box-shadow: inset 0 0 0 1px va
 .update { display: flex; align-items: center; gap: 8px; margin: 0 16px 8px; padding: 8px 12px; border-radius: 8px; font-size: 13px;
   background: var(--card); border: 1px solid var(--accent); animation: rise .2s var(--ease) both; }
 .update span { flex: 1; min-width: 0; }
+
+/* grip first and tabs last, whatever order the page re-renders them in */
+.grip { order: -1; }
+nav { order: 1; }
+
+/* window buttons (top-right corner) and the handles that resize the window */
+.corner { position: absolute; top: 2px; right: 8px; z-index: 6; display: flex; align-items: center; gap: 2px; }
+.corner button.win { width: 22px; height: 22px; border-radius: 6px; }
+.rz { position: absolute; z-index: 7; }
+.rz.n, .rz.s { left: 10px; right: 10px; height: 4px; cursor: ns-resize; }
+.rz.e, .rz.w { top: 10px; bottom: 10px; width: 4px; cursor: ew-resize; }
+.rz.ne, .rz.nw, .rz.se, .rz.sw { width: 10px; height: 10px; }
+.rz.n, .rz.ne, .rz.nw { top: 0; } .rz.s, .rz.se, .rz.sw { bottom: 0; }
+.rz.e, .rz.ne, .rz.se { right: 0; } .rz.w, .rz.nw, .rz.sw { left: 0; }
+.rz.nw, .rz.se { cursor: nwse-resize; } .rz.ne, .rz.sw { cursor: nesw-resize; }
+
+/* wide window: the tabs become a side bar (same width as settings.WideFrom) */
+@media (min-width: 640px) {
+  #app { padding-left: 84px; }
+  nav { position: absolute; left: 0; top: 0; bottom: 0; width: 84px; flex-direction: column; justify-content: flex-start; padding-top: 20px; border-top: 0; border-right: 1px solid var(--line); }
+  nav button { flex: none; padding: 12px 0; }
+  nav button.active { box-shadow: inset 2px 0 0 var(--accent); }
+  main { padding: 8px 24px 16px; }
+  main > .card, main > form { max-width: 720px; }
+  .skjobs:not(.all) { max-height: 50vh; }
+}

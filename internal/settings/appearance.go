@@ -79,16 +79,5 @@ func LoadAppearance(path string) (Appearance, error) {
 // SaveAppearance writes the file atomically.
 func SaveAppearance(path string, a Appearance) error {
 	a.Normalize()
-	raw, err := json.MarshalIndent(a, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return writeJSON(path, a)
 }

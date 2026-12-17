@@ -25,6 +25,9 @@ type controller struct {
 // ToggleWindow serves `jbn-player --toggle`.
 func (c controller) ToggleWindow() { c.isl.toggle() }
 
+// OpenWindow serves a second launch of the app.
+func (c controller) OpenWindow() { c.isl.open() }
+
 func (c controller) OfflineStatus() offline.Status {
 	s := c.off.mgr.Status()
 	s.Dir = offline.LoadRoot()

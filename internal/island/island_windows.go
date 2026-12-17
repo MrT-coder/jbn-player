@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/jchv/go-webview2"
@@ -28,7 +29,9 @@ func Run() error {
 	}
 	// A popup that was just closed may still be shutting its WebView2 down and
 	// holding the data folder: retry for a few seconds before giving up.
-	unhook := placeAtCreation() // the window is born in its final place, no jump from the left
+	sizes := loadWindowSizes()
+	size := sizes.Size()
+	unhook := placeAtCreation(size.W, size.H, sizes.Wide) // the window is born in its final place, no jump from the left
 	var w webview2.WebView
 	for attempt := 0; attempt < 8 && w == nil; attempt++ {
 		if attempt > 0 {
@@ -38,7 +41,7 @@ func Run() error {
 			AutoFocus: true,
 			DataPath:  filepath.Join(cache, "jbn-player", "webview"),
 			WindowOptions: webview2.WindowOptions{
-				Title: "jbn-player", Width: popupW, Height: popupH,
+				Title: "jbn-player", Width: uint(size.W), Height: uint(size.H),
 			},
 		})
 	}
@@ -59,8 +62,34 @@ func Run() error {
 	if err := w.Bind("startDrag", func() { dragWindow(uintptr(w.Window())) }); err != nil {
 		return err
 	}
-	stylePopup(uintptr(w.Window()))
-	watchFocus(uintptr(w.Window()), closeWindow)
+	hwnd := uintptr(w.Window())
+	var sizesMu sync.Mutex // the page's calls, the resize loop and watchFocus
+	locked := func(f func()) { sizesMu.Lock(); defer sizesMu.Unlock(); f() }
+	isWide := func() (wide bool) { locked(func() { wide = sizes.Wide }); return wide }
+	for name, fn := range map[string]any{
+		"startResize": func(edge string) {
+			go func() {
+				resizeWindow(hwnd, edge, isWide())
+				locked(func() {
+					b, was := windowBox(hwnd), sizes.Wide
+					sizes.record(b.W, b.H)
+					if sizes.Wide != was {
+						moveTo(hwnd, b, sizes.Wide)
+						setListed(hwnd, sizes.Wide)
+					}
+				})
+			}()
+		},
+		// Off the window's thread: SetWindowPos sends it messages, and
+		// WebView2 is inside this very call.
+		"toggleWide": func() { go locked(func() { toggleWide(hwnd, sizes) }) },
+	} {
+		if err := w.Bind(name, fn); err != nil {
+			return err
+		}
+	}
+	stylePopup(hwnd, sizes)
+	watchFocus(hwnd, isWide, closeWindow)
 
 	svc, err := openService(path, ipcPath, cache)
 	if err != nil {

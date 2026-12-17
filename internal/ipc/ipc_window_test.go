@@ -5,9 +5,11 @@ import "testing"
 type winFake struct {
 	*fake
 	toggles int
+	opens   int
 }
 
 func (w *winFake) ToggleWindow() { w.toggles++ }
+func (w *winFake) OpenWindow()   { w.opens++ }
 
 func TestToggleWindow(t *testing.T) {
 	w := &winFake{fake: &fake{}}
